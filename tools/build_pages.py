@@ -1031,7 +1031,8 @@ def build_basics(site):
 # ── cli ──────────────────────────────────────────────────────────────
 
 def build_cli(site):
-    top = subprocess.run([site.soma, "--help"], capture_output=True, text=True).stdout
+    # (since 5.1 `soma --help` is the table of an agent's commands; SOMA_INNER asks for the flat list of all of them)
+    top = subprocess.run([site.soma, "--help"], capture_output=True, text=True, env=dict(os.environ, SOMA_INNER="1")).stdout
     cmds = []
     for line in top.split("Commands:", 1)[1].split("Options:", 1)[0].splitlines():
         m = re.match(r"^\s{2}(\w+)\s+(.+)$", line)

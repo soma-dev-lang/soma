@@ -206,13 +206,14 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
     }
     let at = args.iter().skip(1).position(|a| !a.starts_with('-') || a == "--help" || a == "-h").map(|i| i + 1);
     let Some(at) = at else {
-        if args.len() == 1 { help(role.as_deref(), false); }
+        if args.len() == 1 && !inner { help(role.as_deref(), false); }
         return args;
     };
     let cmd = args[at].clone();
     let rest: Vec<String> = args[at + 1..].to_vec();
     let lead: Vec<String> = args[1..at].to_vec();
-    if cmd == "--help" || cmd == "-h" || (cmd == "help" && (rest.is_empty() || has(&rest, "--all"))) {
+    // (SOMA_INNER: the flat list of every command, as the parser has it — what the tools of the site read)
+    if !inner && (cmd == "--help" || cmd == "-h" || (cmd == "help" && (rest.is_empty() || has(&rest, "--all")))) {
         help(role.as_deref(), has(&rest, "--all"));
     }
     let full = (role.is_some() || budget.is_some()) && has(&rest, "--full");

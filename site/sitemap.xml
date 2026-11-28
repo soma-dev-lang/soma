@@ -8,6 +8,7 @@
   <url><loc>https://soma-lang.dev/cli/verify</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/cli/test</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/cli/module</loc><lastmod>2026-11-28</lastmod></url>
+  <url><loc>https://soma-lang.dev/cli/review</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/cli/replay</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/cli/describe</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/cli/skeleton</loc><lastmod>2026-11-28</lastmod></url>
@@ -81,6 +82,7 @@
   <url><loc>https://soma-lang.dev/guide/flesh</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/guide/law</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/guide/modules</loc><lastmod>2026-11-28</lastmod></url>
+  <url><loc>https://soma-lang.dev/guide/roles</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/guide/agents</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/guide/native</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/guide/guarantees</loc><lastmod>2026-11-28</lastmod></url>
@@ -809,6 +811,7 @@
   <url><loc>https://soma-lang.dev/programs/basics/099_comprehensive</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/programs/basics/100_full_app</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/programs/basics/</loc><lastmod>2026-11-28</lastmod></url>
+  <url><loc>https://soma-lang.dev/changelog/5.1.0</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/changelog/5.0.0</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/changelog/4.1.1</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/changelog/4.1.0</loc><lastmod>2026-11-28</lastmod></url>
@@ -861,6 +864,7 @@
   <url><loc>https://soma-lang.dev/llms-skeleton.txt</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/llms-law.txt</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/llms-modules.txt</loc><lastmod>2026-11-28</lastmod></url>
+  <url><loc>https://soma-lang.dev/llms-roles.txt</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/llms-flesh.txt</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/llms-releases.txt</loc><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://soma-lang.dev/llms-service.txt</loc><lastmod>2026-11-28</lastmod></url>
