@@ -857,6 +857,9 @@ pub struct Interpreter {
     /// `mock <handler> …` in a test cell: handler name → queued answers
     /// (Ok = value returned, Err = message raised) consumed one per call.
     pub handler_stubs: HashMap<String, std::collections::VecDeque<Result<Value, String>>>,
+    /// What each scripted answer expects to be called with (RFC 0007), in
+    /// step with `handler_stubs`: `None`, any call; in a list, `None`, any value.
+    pub handler_expects: HashMap<String, std::collections::VecDeque<Option<Vec<Option<Value>>>>>,
     /// a real network call under `soma test` was already reported
     pub(crate) net_noted: bool,
     /// writes committed by the last top-level invocation
@@ -1247,6 +1250,7 @@ impl Interpreter {
             approve_queue: std::collections::VecDeque::new(),
             test_auto_mock: false,
             handler_stubs: HashMap::new(),
+            handler_expects: HashMap::new(),
             net_noted: false,
             last_commit_writes: 0,
             frozen_now: None,
@@ -1919,6 +1923,31 @@ impl Interpreter {
         Ok(result)
     }
 
+    /// The scripted answer for this call, if the handler is mocked (RFC 0007):
+    /// the FIRST answer still waiting whose expected arguments fit the call —
+    /// a mock that says none fits any. When answers wait and none fits, the
+    /// call is refused (kind `mock`) and no answer is used.
+    fn take_mock(&mut self, key: &str, args: &[Value]) -> Option<Result<Result<Value, String>, RuntimeError>> {
+        let waiting = self.handler_stubs.get(key).map_or(0, |q| q.len());
+        if waiting == 0 { return None; }
+        let fits = |want: &Option<Vec<Option<Value>>>| want.as_ref().is_none_or(|want|
+            want.len() == args.len() && want.iter().zip(args.iter()).all(|(w, a)| w.as_ref().is_none_or(|w| value_eq(w, a))));
+        let expects = self.handler_expects.entry(key.to_string()).or_default();
+        while expects.len() < waiting { expects.push_back(None); }
+        match expects.iter().position(|w| fits(w)) {
+            Some(i) => {
+                expects.remove(i);
+                self.handler_stubs.get_mut(key).and_then(|q| q.remove(i)).map(Ok)
+            }
+            None => {
+                let shown = |v: &Value| match v { Value::String(s) => format!("\"{}\"", s), other => format!("{}", other) };
+                let wanted: Vec<String> = expects.iter().flatten().map(|want| format!("({})", want.iter().map(|w| w.as_ref().map_or("_".to_string(), |v| shown(v))).collect::<Vec<_>>().join(", "))).collect();
+                Some(Err(RuntimeError::Domain { kind: "mock".to_string(), message: format!("mock: {} was mocked for {} and was called with ({})", key,
+                    wanted.join(" and for "), args.iter().map(shown).collect::<Vec<_>>().join(", ")) }))
+            }
+        }
+    }
+
     fn call_signal_body(
         &mut self,
         cell_name: &str,
@@ -1929,8 +1958,9 @@ impl Interpreter {
         // `mock Cell.h` for this cell's h first, then a bare `mock h`
         let qualified = format!("{}.{}", cell_name, signal_name);
         let stub_key = if self.handler_stubs.get(&qualified).map_or(false, |q| !q.is_empty()) { qualified } else { signal_name.to_string() };
-        if let Some(q) = self.handler_stubs.get_mut(&stub_key) {
-            if let Some(answer) = q.pop_front() {
+        {
+            if let Some(answer) = self.take_mock(&stub_key, &args) {
+                let answer = answer?;
                 return match answer {
                     // a scripted answer is held to the face's return type as
                     // the real handler is (`mock price "abc"` for `-> Int`)
@@ -2704,10 +2734,15 @@ impl Interpreter {
             Statement::Require {
                 constraint,
                 else_signal,
+                under,
                 ..
             } => {
                 let result = self.eval_constraint(&constraint.node, env, cell_name, signal_name)?;
                 if !result {
+                    // a refusal `under "ID"` names its rule, as a derived guard
+                    // does: a test written from the law can recognize it
+                    // without knowing the tag the body chose
+                    let cited = under.as_ref().map(|id| format!(" — rule \"{}\"", id)).unwrap_or_default();
                     // `else Tag` → kind Tag. `else "text {x}"` → a message,
                     // interpolated like any string (it used to be kept
                     // literally, braces and all), kind "require".
@@ -2717,7 +2752,7 @@ impl Interpreter {
                         // the program's own words: `soma serve` sends them to
                         // a client as written (an interpolated value is the
                         // author's choice to show)
-                        let message = format!("{}: {}", tag, text);
+                        let message = format!("{}: {}{}", tag, text, cited);
                         crate::interpreter::builtins::collection::note_authored_failure(tag, &message);
                         return Err(ExecError::Runtime(RuntimeError::Domain {
                             kind: tag.to_string(),
@@ -2728,7 +2763,7 @@ impl Interpreter {
                         && else_signal.chars().all(|c| c.is_alphanumeric() || c == '_');
                     if is_tag {
                         Err(ExecError::Runtime(RuntimeError::RequireFailed(
-                            format!("{}: constraint violated", else_signal)
+                            format!("{}: constraint violated{}", else_signal, cited)
                         )))
                     } else {
                         let text = self.interpolate_string(else_signal, env, cell_name, signal_name)?;
@@ -6346,7 +6381,8 @@ impl Interpreter {
         // handler (it used to be accepted and ignored — the test then made
         // a real network call)
         if !self.handler_stubs.is_empty() {
-            if let Some(answer) = self.handler_stubs.get_mut(name).and_then(|q| q.pop_front()) {
+            if let Some(answer) = self.take_mock(name, args) {
+                let answer = match answer { Ok(a) => a, Err(e) => return Some(Err(e)) };
                 let is_http = name.starts_with("http_");
                 return Some(match answer {
                     Ok(v) => Ok(v),

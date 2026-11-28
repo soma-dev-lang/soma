@@ -1563,6 +1563,14 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
             let Some(frame) = &sig.frame else { continue };
             let who = format!("{}.{}", view.name, sig.name);
             for t in &frame.realizes {
+                // `realizes "ID"`: one rule (RFC 0007)
+                if let Some(id) = t.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                    if !known(id) {
+                        report.issues.push(Issue { kind: "law_unknown_rule", warning: false, span: *span,
+                            message: format!("`{}` realizes the rule \"{}\", a rule no law of the program declares", who, id) });
+                    }
+                    continue;
+                }
                 if !terms.contains(t.as_str()) {
                     report.issues.push(Issue { kind: "law_unknown_term", warning: false, span: *span,
                         message: format!("`{}` realizes `{}`, a term no law of the program declares — the terms are {}", who, t, terms.iter().cloned().collect::<Vec<_>>().join(", ")) });
@@ -1669,7 +1677,8 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
             }
         }
         for r in &report.realizations {
-            if !r.terms.iter().any(|t| rule.about.contains(t)) { continue; }
+            let by_rule = r.terms.contains(&format!("\"{}\"", rule.id));
+            if !by_rule && !r.terms.iter().any(|t| rule.about.contains(t)) { continue; }
             let who = format!("{}.{}", r.cell, r.signal);
             if formal.is_none() && rule.always.is_some() { continue; }   // served by its monitor
             if let Some(f) = formal {
@@ -1677,7 +1686,7 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
                     if !status.served.iter().any(|(w, _)| w == &who) { status.served.push((who, "proved")); }
                 } else if r.bindings.iter().any(|(a, _)| a == &f.action) {
                     if !status.served.iter().any(|(w, _)| w == &who) { status.served.push((who, "derived")); }
-                } else if r.terms.contains(&f.action) {
+                } else if r.terms.contains(&f.action) || by_rule {
                     let action = laws.iter().flat_map(|l| l.actions.iter()).find(|a| a.name == f.action);
                     let shape = action.map(|a| a.params.iter().map(|(p, t)| format!("<{}: {}>", p, t)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                     report.issues.push(Issue { kind: "law_unserved_realization", warning: false, span: r.span,
@@ -1694,7 +1703,7 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
                 let how = if r.proved.contains(&rule.id) { "proved" } else if r.checked.contains(&rule.id) { "checked" } else { "handled" };
                 if !status.served.iter().any(|(w, _)| w == &who) { status.served.push((who, how)); }
             } else {
-                let term = r.terms.iter().find(|t| rule.about.contains(t)).cloned().unwrap_or_default();
+                let term = r.terms.iter().find(|t| rule.about.contains(t)).cloned().unwrap_or_else(|| format!("\"{}\"", rule.id));
                 if r.hole {
                     // no body yet: the rule is owed by the flesh, as the body is
                     report.owed.push(Owed { rule: rule.id.clone(), signal: who.clone(),
@@ -1753,7 +1762,7 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
             if about.len() < 3 || by.len() < 3 { continue; }
             report.questions.push(Question {
                 id: format!("broad-term:{}", term),
-                text: format!("`{}` is realized by {} signals and {} rules in sentences speak of it: each of those signals owes each of those rules ({} debts). Does every one of them owe every one — or is the term too broad, and to be split so that a signal owes only what concerns it?", term, by.len(), about.len(), by.len() * about.len()),
+                text: format!("`{}` is realized by {} signals and {} rules in sentences speak of it: each of those signals owes each of those rules ({} debts). Does every one of them owe every one — or is the term too broad, and to be split so that a signal owes only what concerns it? (Without touching the law: a signal that says `realizes \"ID\"` owes that one rule.)", term, by.len(), about.len(), by.len() * about.len()),
                 fact: format!("{} signals, {} rules", by.len(), about.len()), rules: about, signals: by,
             });
         }

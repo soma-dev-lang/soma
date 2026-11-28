@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 4.0.1 (a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law`) — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 4.1.0 (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -290,7 +290,7 @@ cell test MyTests {                // a name and a `rules` block are required; i
         mock approve false                       // next approve() answer (one per call)
         mock price_check 120                     // next call of the handler of that name (a tool, an
         mock Notifier.send error "down"          // http wrapper) — Cell.h: THAT cell's only — answers / raises instead;
-                                                 // error "not_found: x" raises kind not_found
+                                                 // error "not_found: x" raises kind not_found; `mock Cell.h for ("a", _) 120` answers THAT call (`_`: any value); no mock fits: kind `mock`; one without `for` fits any: write it last
         mock now 1700000000                      // freeze now()/now_ms()/today() until the next mock now (1700000000.25 or `mock now_ms …` for sub-second)
         property "sum" forall n: Int in 0..100 ensures f(n) >= 0   // 0..100 = 0…99, every value (≤ 20k); ONE Int variable over a range; iterations share the test cell's slots (a writing body sees earlier iterations' writes)
     }

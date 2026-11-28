@@ -64,7 +64,12 @@ The law (RFC 0002): the terms a signal realizes, the rules it serves, those it i
 
 ```gbnf
 law-realizes ::= "realizes" ws1 law-binding ( ws "," ws law-binding )*
-law-binding ::= name ( ws "(" ws ( law-arg ( ws "," ws law-arg )* ws )? ")" )?
+```
+
+RFC 0007: `realizes "ID"` — the signal owes that one rule, not every rule about a term.
+
+```gbnf
+law-binding ::= name ( ws "(" ws ( law-arg ( ws "," ws law-arg )* ws )? ")" )? | string
 law-arg ::= name ( ws1 "via" ws1 name )? | "-"? number | string
 law-silent ::= "silent" ( ws1 string )?
 ```
@@ -133,7 +138,14 @@ The rules of a `cell test`, in its `rules { }` block or directly in the cell.
 test-rule ::= assert | assert-fails | mock | property | let
 assert ::= "assert" ws1 expr
 assert-fails ::= "assert_fails" ws1 expr ( ws "matching" ws string )?
-mock ::= "mock" ws1 name ( "." name )? ( hws "error" hws string | hws expr )?
+```
+
+RFC 0007: `mock Cell.h for ("a", _) reply` — what the call must be made with.
+
+```gbnf
+mock ::= "mock" ws1 name ( "." name )? mock-expects? ( hws "error" hws string | hws expr )?
+mock-expects ::= ws1 "for" ws "(" ws ( mock-arg ( ws "," ws mock-arg )* ws )? ")"
+mock-arg ::= "_" | expr
 property ::= "property" ws1 string ws "forall" ws1 name ws ":" ws type ws1 "in" ws1 expr ( ws ".." ws expr )? ( ws1 "count" ws1 number )? ws1 "ensures" ws1 expr
 ```
 

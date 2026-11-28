@@ -3,6 +3,18 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 4.1.0: the laws of a program seen together, and four judgments the
+tools could not make. `soma law app.cell --graph`: what each law depends on,
+an order of work, the cycles, the signals under no law. `soma skeleton
+app.cell --freeze --law lois/x.law`: a law is frozen after the laws it
+depends on, the others stay open. `realizes "ID"`: a signal owes one rule,
+not every rule about a term. `mock Cell.h for ("a", _) reply`: a simulated
+neighbour refuses a call it was not written for. `soma verify` names the
+terminal state a liveness proof rests on; a refusal `under "ID"` names its
+rule; `soma check` says a literal key in `__` the storage will refuse.
+`soma check app.cell --target native` reports, route by route, what a strict
+native build would compile (a report: no native service is built).
+
 Soma 4.0.1: a defect of 4.0.0 — `soma next` said `"open_questions": 0`, and
 did not name the questions for the owner of the law, on any answer handed
 out before they were counted (a gap of a skeleton not frozen yet, an error

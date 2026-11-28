@@ -199,7 +199,7 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
         // instances, no leftover mock or frozen clock from the cell before
         interp.mock_queue.clear();
         interp.approve_queue.clear();
-        interp.handler_stubs.clear();
+        interp.handler_stubs.clear(); interp.handler_expects.clear();
         interp.frozen_now = None;
         // and an empty LLM trace / conversation (trace() carried over)
         interp.agent_trace.clear();
@@ -270,7 +270,7 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
                                 }
                             }
                         }
-                        ast::Rule::MockHandler { name, reply, is_error } if name == "now" || name == "now_ms" => {
+                        ast::Rule::MockHandler { name, reply, is_error, .. } if name == "now" || name == "now_ms" => {
                             // the clock is kept in milliseconds: `mock now 1700000000.25`
                             // and `mock now_ms 1700000000250` are the same instant
                             let scale = if name == "now_ms" { 1.0 } else { 1000.0 };
@@ -300,14 +300,21 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
                                 }
                             }
                         }
-                        ast::Rule::MockHandler { name, reply, is_error } => {
-                            match eval_test_expr(&mut interp, &reply.node, &test_env) {
-                                Ok(v) => {
+                        ast::Rule::MockHandler { name, reply, is_error, expects } => {
+                            // what the call must be made with (RFC 0007)
+                            let want: Result<Option<Vec<Option<interpreter::Value>>>, String> = match expects {
+                                None => Ok(None),
+                                Some(args) => args.iter().map(|a| match a { None => Ok(None), Some(e) => eval_test_expr(&mut interp, &e.node, &test_env).map(Some) })
+                                    .collect::<Result<Vec<_>, String>>().map(Some),
+                            };
+                            match want.and_then(|w| eval_test_expr(&mut interp, &reply.node, &test_env).map(|v| (w, v))) {
+                                Ok((want, v)) => {
                                     let answers: Vec<Result<interpreter::Value, String>> = match (&v, *is_error) {
                                         (interpreter::Value::List(items), false) => items.iter().cloned().map(Ok).collect(),
                                         (_, false) => vec![Ok(v)],
                                         (_, true) => vec![Err(format!("{}", v))],
                                     };
+                                    interp.handler_expects.entry(name.clone()).or_default().extend(answers.iter().map(|_| want.clone()));
                                     interp.handler_stubs.entry(name.clone()).or_default().extend(answers);
                                 }
                                 Err(e) => {
@@ -448,7 +455,7 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
                             say!(out_lines, json, "  note: {} unused after line {} — discarded (a mock scripts the NEXT call of the rule it precedes)", left.join(", "), line_of(rule.span));
                             interp.mock_queue.clear();
                             interp.approve_queue.clear();
-                            interp.handler_stubs.clear();
+                            interp.handler_stubs.clear(); interp.handler_expects.clear();
                         }
                     }
                 }

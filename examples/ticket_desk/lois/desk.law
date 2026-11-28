@@ -1,0 +1,42 @@
+// The law of a ticket desk of twenty seats — the reference application of the
+// native and web specification (SOMA_NATIVE_WEB_SPEC, section 12).
+// It names no cell, no signal, no line of code.
+law Desk
+
+entity Booking "A reservation of seats, named by its id."
+
+state held(Booking): Int      "The seats the booking holds: its quantity while active, 0 otherwise."
+state active(Booking): Bool   "The booking exists and is not cancelled."
+state known(Booking): Bool    "A booking of this id was made."
+
+action Reservation(b: Booking, n: Int) "Seats are reserved under a new booking."
+action Cancellation(b: Booking)        "An active booking is cancelled, and its seats released."
+
+rule "DSK-01" "A reservation is of at least one seat"
+    about    Reservation
+    source   "Desk rules, §1"
+    owner    "box office"
+    requires Reservation(b, n): n > 0
+
+rule "DSK-02" "Only an active booking is cancelled: no cancellation takes effect twice"
+    about    Cancellation
+    source   "Desk rules, §3"
+    owner    "box office"
+    requires Cancellation(b): active(b)
+
+rule "DSK-03" "A booking never holds more than the house"
+    about    Booking
+    source   "Desk rules, §2"
+    owner    "box office"
+    always   b: held(b) <= 20
+
+// Rules that stay sentences: the bodies serve them, and say where.
+rule "DSK-04" "The seats held by all active bookings never exceed twenty"
+    about    Reservation
+    source   "Desk rules, §2"
+    owner    "box office"
+
+rule "DSK-05" "The same reservation, sent twice, takes effect once; the same booking id with another quantity is refused"
+    about    Reservation
+    source   "Desk rules, §4"
+    owner    "box office"

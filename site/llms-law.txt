@@ -201,13 +201,20 @@ cell test LargePaymentIsReported under "SAN-05" {
   - on a frame that has a guarded edge (`moves a -> b when Other.state`):
     **proved** on every path;
   - at the end of a `require … else Tag "…"` (same line): **checked** at
-    run time. A helper of the cell that the handler calls counts;
+    run time. A helper of the cell that the handler calls counts. The
+    message of the refusal ends with ` — rule "ID"`: a test written from
+    the law matches the id, whatever tag the body chose;
   - as a statement of its own, in the branch that handles the case — an
     order recorded then rejected, a share withheld while the others are
     paid: **handled**. Nothing checks the branch does what the rule says;
     only its tests do. Prefer a refusal when the case can be refused.
 - `exempt "ID" "why"` — a clause of a signal: the rule does not apply to
   it. The reason is required and is read by a reviewer.
+- `realizes "ID"` — a clause of a signal: it owes that ONE rule, and no
+  other rule about the rule's terms. For a term wider than what the signal
+  does, instead of a list of `exempt`. It still owes the rule it names; the
+  rules it does not name are yours to have judged. Not for a rule with a
+  formal reading: that one is served by `realizes Action(args)`.
 - `cell test Name under "ID", "ID2" { … }` — the tests that show a rule at
   work. They may be in another `.cell` file beside soma.toml, or in `tests/`.
 

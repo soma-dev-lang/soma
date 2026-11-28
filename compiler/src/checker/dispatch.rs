@@ -544,7 +544,7 @@ fn visit_calls_expr(expr: &Expr, sp: Span, out: &mut dyn FnMut(&str, usize, bool
 }
 
 /// Collect every FnCall name in a statement list, in source order.
-pub(super) fn collect_calls(stmts: &[Spanned<Statement>], out: &mut Vec<String>) {
+pub(crate) fn collect_calls(stmts: &[Spanned<Statement>], out: &mut Vec<String>) {
     visit_calls(stmts, &mut |name, _, _, _| out.push(name.to_string()));
 }
 

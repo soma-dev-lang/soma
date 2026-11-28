@@ -525,7 +525,9 @@ pub enum Rule {
     /// `mock price_check 42` / `mock price_check error "down"`: the next
     /// call of handler `name` (a tool, an http wrapper, anything) returns
     /// the value — or raises — instead of running its body.
-    MockHandler { name: String, reply: Spanned<Expr>, is_error: bool },
+    /// `expects` (RFC 0007): `mock Cell.h("a", _) reply` — what the call
+    /// must be made with; `None` at a place accepts any value there.
+    MockHandler { name: String, reply: Spanned<Expr>, is_error: bool, expects: Option<Vec<Option<Spanned<Expr>>>> },
     /// V1.6: `property "name" forall x: Int in 0..100 ensures expr`
     /// — randomized test that quantifies over `count` random inputs.
     Property {
@@ -667,7 +669,8 @@ pub enum Statement {
         constraint: Spanned<Constraint>,
         else_signal: String,
         /// `require … else Tag "…" under "SAN-02"`: the rule of the law this
-        /// refusal serves (checker/law.rs). No effect at run time.
+        /// refusal serves (checker/law.rs). At run time the refusal's message
+        /// ends with it: ` — rule "SAN-02"`.
         under: Option<String>,
     },
     MethodCall {

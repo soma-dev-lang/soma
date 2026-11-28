@@ -77,6 +77,10 @@ pub struct Lock {
     /// The program the lock was written for (a file name).
     pub file: String,
     pub entries: Vec<Entry>,
+    /// The laws whose skeletons the lock holds, when it holds only those
+    /// (`soma skeleton --freeze --law`): the other skeletons of the program
+    /// are still open. Empty: the lock holds the whole program.
+    pub partial: Vec<String>,
 }
 
 pub fn path_for(program: &Path) -> PathBuf {
@@ -228,13 +232,15 @@ pub fn fingerprint(program: &Program, program_path: &Path, main_source: &str) ->
     out
 }
 
-pub fn render(file: &str, entries: &[Entry]) -> String {
+pub fn render(file: &str, entries: &[Entry], partial: &[String]) -> String {
     let mut body = format!("file {file}\n");
+    if !partial.is_empty() { body.push_str(&format!("partial {}\n", partial.join(" "))); }
     for e in entries {
         body.push_str(&format!("\n== {} sha256:{} core:{}\n{}", e.name, e.hash, e.core, e.text));
         if !e.text.ends_with('\n') { body.push('\n'); }
     }
-    format!("# skeleton.lock — the structure `soma check` holds {file} to.\n# Written by `soma skeleton {file} --freeze`; changed on purpose with `--amend`. Do not edit.\n{body}\nchecksum sha256:{}\n", sha(&[body.trim_end()]))
+    let note = if partial.is_empty() { "" } else { "# It holds the skeletons of some laws only (`partial`): the others are open, and so are the `[verify]` tables of soma.toml.\n" };
+    format!("{note}# skeleton.lock — the structure `soma check` holds {file} to.\n# Written by `soma skeleton {file} --freeze`; changed on purpose with `--amend`. Do not edit.\n{body}\nchecksum sha256:{}\n", sha(&[body.trim_end()]))
 }
 
 /// The lock at `path`: `Ok(None)` when there is none, `Err` when there is
@@ -250,6 +256,7 @@ pub fn read(path: &Path) -> Result<Option<Lock>, String> {
         return Err("does not match its checksum: it was edited by hand or damaged".to_string());
     }
     let mut file = String::new();
+    let mut partial: Vec<String> = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
     for line in body.lines() {
         if let Some(rest) = line.strip_prefix("== ") {
@@ -261,11 +268,13 @@ pub fn read(path: &Path) -> Result<Option<Lock>, String> {
             e.text.push('\n');
         } else if let Some(f) = line.strip_prefix("file ") {
             file = f.trim().to_string();
+        } else if let Some(laws) = line.strip_prefix("partial ") {
+            partial = laws.split_whitespace().map(|l| l.to_string()).collect();
         }
     }
     if file.is_empty() { return Err("names no program (`file …` line missing)".to_string()); }
     for e in entries.iter_mut() { e.text = format!("{}\n", e.text.trim_end()); }
-    Ok(Some(Lock { file, entries }))
+    Ok(Some(Lock { file, entries, partial }))
 }
 
 /// The signal (or slot, state…) a line of an entry's text is about.
@@ -436,8 +445,11 @@ pub fn check(program: &Program, file: &Path, main_source: &str) -> Vec<String> {
         let whole = lock.file == file_name && lock_path.parent() == real_file.parent();
         // (another entry file of the same directory reads the same soma.toml)
         let same_dir = lock_path.parent() == real_file.parent();
-        let mine: Vec<&Entry> = entries.iter().filter(|e| same_dir || e.name != VERIFY_ENTRY).collect();
-        let held = Lock { file: lock.file.clone(), entries: lock.entries.into_iter().filter(|e| same_dir || e.name != VERIFY_ENTRY).collect() };
+        // (a lock frozen law by law holds the skeletons it names: the others are still open)
+        let open = |e: &Entry| !lock.partial.is_empty() && !lock.entries.iter().any(|o| o.name == e.name);
+        let mine: Vec<&Entry> = entries.iter().filter(|e| (same_dir || e.name != VERIFY_ENTRY) && !open(e)).collect();
+        let partial = lock.partial.clone();
+        let held = Lock { file: lock.file.clone(), partial, entries: lock.entries.into_iter().filter(|e| same_dir || e.name != VERIFY_ENTRY).collect() };
         let owned: Vec<Entry> = mine.into_iter().map(|e| Entry { name: e.name.clone(), hash: e.hash.clone(), core: e.core.clone(), text: e.text.clone(), legacy: e.legacy.clone() }).collect();
         let mut diffs = compare(&held, &owned, whole);
         if !whole && held.entries.iter().any(|e| e.name == VERIFY_ENTRY) && !owned.iter().any(|e| e.name == VERIFY_ENTRY) {

@@ -43,6 +43,12 @@ pub struct NotJudged {
     /// signals that write a source of a `held` slot and neither are its
     /// holder nor call it. `None`: no slot is declared `held`.
     pub stale_held: Option<Vec<String>>,
+    /// signals of a skeleton that serve, owe and are exempt from no rule of
+    /// any law: nobody owes them anything, so nothing holds them to a rule.
+    /// `None`: the program is under no law, or this is the perimeter of one.
+    pub under_no_law: Option<Vec<String>>,
+    /// for each second path, the parameters it is one for: (`Cell.signal`, [`name: Entity`])
+    pub second_path_params: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// A finding on the declarations of RFC 0006.
@@ -128,6 +134,18 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
             }
         }
     }
+    // the signals no law claims
+    if !loaded.laws.is_empty() {
+        let report = crate::checker::law::analyse(program, &loaded.laws, &std::collections::BTreeMap::new());
+        let mut claimed: BTreeSet<String> = BTreeSet::new();
+        for r in &report.rules {
+            for (who, _) in &r.served { claimed.insert(who.clone()); }
+            for who in &r.missing { claimed.insert(who.clone()); }
+            for (who, _) in &r.exempt { claimed.insert(who.clone()); }
+        }
+        out.under_no_law = Some(skeletons.iter().flat_map(|sk| sk.bones.iter().filter(|b| b.in_face).map(move |b| format!("{}.{}", sk.cell.name, b.name)))
+            .filter(|who| !claimed.contains(who)).collect());
+    }
     // second paths: only where a signal says `entry`
     if skeletons.iter().any(|sk| sk.bones.iter().any(|b| b.frame.entry)) {
         // entity -> the signals that realize an action with a formal rule that takes it
@@ -143,12 +161,19 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
         let mut found = Vec::new();
         for sk in &skeletons {
             for b in sk.bones.iter().filter(|b| b.in_face && b.frame.entry) {
+                // EVERY parameter that is an entity the law guards, not the first one only
+                let mut params = Vec::new();
                 for p in b.params {
                     let ty = written(p);
                     if !entities.contains(ty.as_str()) { continue; }
                     let bound = b.frame.bindings.iter().any(|(_, args)| args.iter().any(|a| a == &p.name || a.starts_with(&format!("{} via ", p.name))));
                     let through = b.frame.calls.iter().any(|c| guards(&ty).contains(&qualified(&sk.cell.name, c)));
-                    if !bound && !through { found.push(format!("{}.{}", sk.cell.name, b.name)); break; }
+                    if !bound && !through { params.push(format!("{}: {}", p.name, ty)); }
+                }
+                if !params.is_empty() {
+                    let who = format!("{}.{}", sk.cell.name, b.name);
+                    out.second_path_params.insert(who.clone(), params);
+                    found.push(who);
                 }
             }
         }
@@ -201,7 +226,8 @@ pub fn issues(program: &Program, root: &Path) -> Vec<Issue> {
             }
             if n.second_paths.as_ref().is_some_and(|p| p.contains(&who)) {
                 out.push(Issue { kind: "fidelity", warning: true, span: b.decl_span,
-                    message: format!("`{}` is an `entry` that takes an entity the law guards, and neither `realizes` an action of the law on it nor has a signal that does in its `calls`: a second path — whoever calls it reaches the entity without the rules that guard it. Realize the action, or call the guarded signal first", who) });
+                    message: format!("`{}` is an `entry` that takes an entity the law guards ({}), and neither `realizes` an action of the law on it nor has a signal that does in its `calls`: a second path — whoever calls it reaches the entity without the rules that guard it. Realize the action, or call the guarded signal first", who,
+                        n.second_path_params.get(&who).map(|p| p.iter().map(|x| format!("`{}`", x)).collect::<Vec<_>>().join(", ")).unwrap_or_default()) });
             }
             if n.stale_held.as_ref().is_some_and(|p| p.contains(&who)) {
                 out.push(Issue { kind: "fidelity", warning: true, span: b.decl_span,
@@ -258,6 +284,8 @@ pub fn restrict(n: &NotJudged, sentence_rules: usize, signals: &BTreeSet<String>
         writer_only: n.writer_only.iter().filter(|w| w.split_once('.').is_some_and(|(c, _)| cells.contains(c))).cloned().collect(),
         second_paths: n.second_paths.as_ref().map(of),
         stale_held: n.stale_held.as_ref().map(of),
+        under_no_law: None,
+        second_path_params: n.second_path_params.iter().filter(|(w, _)| signals.contains(*w)).map(|(w, p)| (w.clone(), p.clone())).collect(),
     }
 }
 
@@ -282,6 +310,7 @@ pub fn line(n: &NotJudged) -> String {
         count(n.writer_only.len(), "slot read only by its writers", "slots read only by their writers"))
         + &match &n.second_paths { Some(p) => format!(", {}", count(p.len(), "second path", "second paths")), None => ", second paths not computed (no signal says entry)".to_string() }
         + &match &n.stale_held { Some(p) => format!(", {}", count(p.len(), "held state that can go stale", "held states that can go stale")), None => ", held states not computed (no slot says held)".to_string() }
+        + &match &n.under_no_law { Some(p) => format!(", {}", count(p.len(), "signal under no law", "signals under no law")), None => String::new() }
 }
 
 pub fn json(n: &NotJudged) -> serde_json::Value {
@@ -294,5 +323,6 @@ pub fn json(n: &NotJudged) -> serde_json::Value {
         "slots_read_only_by_their_writers": n.writer_only,
         "second_paths": n.second_paths,
         "held_states_that_can_go_stale": n.stale_held,
+        "signals_under_no_law": n.under_no_law,
     })
 }

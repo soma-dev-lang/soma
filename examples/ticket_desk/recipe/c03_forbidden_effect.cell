@@ -1,0 +1,20 @@
+// C03 — a body that writes what its frame does not allow is refused by
+// `soma check`, before anything runs or commits.
+skeleton Desk {
+    memory {
+        quantity: Map<String, Int> [persistent]
+        taken:    Map<String, Int> [persistent]
+        invariant taken >= 0 && taken <= 20
+    }
+    face {
+        // The seats still free. Its frame reads; it does not write.
+        signal available() -> Int
+            reads taken
+    }
+}
+flesh Desk {
+    on available() {
+        taken.set("house", 0)
+        return 20 - (taken.get("house") ?? 0)
+    }
+}

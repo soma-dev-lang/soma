@@ -332,10 +332,18 @@ fn first_thing(path: &PathBuf, only: Option<&str>, scope: Option<&super::scope::
     // 4. before the freeze: what the skeleton does not state, ONE at a time —
     // the mirror's, then what the frames show (RFC 0006, part A). Stating
     // it, or freezing the skeleton as it is, closes it
-    if !crate::checker::lock::path_for(path).exists() {
+    // (a lock frozen law by law holds some skeletons: the gaps of the others are still asked)
+    let held: Option<Vec<String>> = match crate::checker::lock::read(&crate::checker::lock::path_for(path)) {
+        Ok(Some(l)) if !l.partial.is_empty() => Some(l.entries.iter().map(|e| e.name.clone()).collect()),
+        Ok(None) => Some(Vec::new()),
+        _ => None,
+    };
+    if let Some(held) = held {
+        let open = |target: &str| !held.iter().any(|c| target == c || target.starts_with(&format!("{}.", c)));
         let m = super::mirror::mirror(path);
         let mut gaps: Vec<(String, String)> = m.gaps.iter().filter(|g| only.is_none_or(|c| g.target.starts_with(&format!("{}.", c)) || g.kind == "no_property"))
             .filter(|g| scope.is_none_or(|s| s.has_signal(&g.target) || (g.kind == "no_invariant" && g.target.split_once('.').is_some_and(|(c, _)| s.cells.contains(c)))))
+            .filter(|g| open(&g.target))
             .map(|g| (g.target.clone(), g.message.clone())).collect();
         for w in checked["warnings"].as_array().into_iter().flatten() {
             let text = w["message"].as_str().unwrap_or("");

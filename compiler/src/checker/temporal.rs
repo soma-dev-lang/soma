@@ -256,6 +256,46 @@ impl StateMachineGraph {
 }
 
 /// Check a property against a state machine graph
+/// What a liveness proof rests on: for a set of two states or more, the
+/// states (reachable from `from`) that can reach ONE state of the set and
+/// no other. The proof holds for them through that state alone — give it a
+/// way out, or take it from the set, and it fails for all of them. Said
+/// beside "passed": a proof that rests on an error state passes all the same.
+fn rests_on(graph: &StateMachineGraph, from: &str, pred: &StatePredicate) -> String {
+    let StatePredicate::InSet(set) = pred else { return String::new() };
+    if set.len() < 2 { return String::new(); }
+    // the states of the set a state can reach, stopping at the first one met on each path
+    let targets = |start: &str| -> Vec<String> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut todo = vec![start.to_string()];
+        let mut out: Vec<String> = Vec::new();
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x.clone()) { continue; }
+            if x != start && set.contains(&x) { if !out.contains(&x) { out.push(x); } continue; }
+            for (next, _) in graph.adj.get(&x).into_iter().flatten() { todo.push(next.clone()); }
+        }
+        out
+    };
+    let mut reach: HashSet<String> = HashSet::new();
+    let mut todo = vec![from.to_string()];
+    while let Some(x) = todo.pop() {
+        if !reach.insert(x.clone()) { continue; }
+        for (next, _) in graph.adj.get(&x).into_iter().flatten() { todo.push(next.clone()); }
+    }
+    let mut alone: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for st in reach.iter().filter(|st| !set.contains(*st)) {
+        let t = targets(st);
+        if t.len() == 1 { alone.entry(t[0].clone()).or_default().push(st.clone()); }
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for (t, mut states) in alone {
+        states.sort();
+        parts.push(format!("on `{}` alone for {} state{} ({}{})", t, states.len(), if states.len() == 1 { "" } else { "s" },
+            states.iter().take(6).cloned().collect::<Vec<_>>().join(", "), if states.len() > 6 { ", …" } else { "" }));
+    }
+    if parts.is_empty() { String::new() } else { format!(" — the proof rests {}: they reach no other state of the set", parts.join("; ")) }
+}
+
 pub fn check_property(graph: &StateMachineGraph, property: &Property) -> PropertyResult {
     let reachable = graph.reachable();
 
@@ -441,7 +481,7 @@ pub fn check_property(graph: &StateMachineGraph, property: &Property) -> Propert
                     passed: true,
                     message: if graph.adj.values().any(|v| v.iter().any(|(_, g)| g.is_some())) {
                         "all paths eventually satisfy the predicate — assuming every guarded edge can be taken (a guard that is always false makes its source a runtime dead end; guards are checked at runtime, not proven)".to_string()
-                    } else { "all paths eventually satisfy the predicate".to_string() },
+                    } else { "all paths eventually satisfy the predicate".to_string() } + &rests_on(graph, &graph.initial, pred),
                     counter_example: None,
                 }
             }
@@ -480,7 +520,7 @@ pub fn check_property(graph: &StateMachineGraph, property: &Property) -> Propert
                     passed: true,
                     message: if graph.adj.values().any(|v| v.iter().any(|(_, g)| g.is_some())) {
                         format!("after '{}', all paths eventually satisfy the predicate — assuming every guarded edge can be taken", state)
-                    } else { format!("after '{}', all paths eventually satisfy the predicate", state) },
+                    } else { format!("after '{}', all paths eventually satisfy the predicate", state) } + &rests_on(graph, state, pred),
                     counter_example: None,
                 }
             }

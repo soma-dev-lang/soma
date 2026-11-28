@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 4.0.1 (a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law`) — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 4.1.0 (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -290,7 +290,7 @@ cell test MyTests {                // a name and a `rules` block are required; i
         mock approve false                       // next approve() answer (one per call)
         mock price_check 120                     // next call of the handler of that name (a tool, an
         mock Notifier.send error "down"          // http wrapper) — Cell.h: THAT cell's only — answers / raises instead;
-                                                 // error "not_found: x" raises kind not_found
+                                                 // error "not_found: x" raises kind not_found; `mock Cell.h for ("a", _) 120` answers THAT call (`_`: any value); no mock fits: kind `mock`; one without `for` fits any: write it last
         mock now 1700000000                      // freeze now()/now_ms()/today() until the next mock now (1700000000.25 or `mock now_ms …` for sub-second)
         property "sum" forall n: Int in 0..100 ensures f(n) >= 0   // 0..100 = 0…99, every value (≤ 20k); ONE Int variable over a range; iterations share the test cell's slots (a writing body sees earlier iterations' writes)
     }
@@ -1511,6 +1511,17 @@ soma doctor --program app.cell --law lois/billing.law   # what the skeletons of 
 
 Take a domain to the end of the three layers, tests included, before the next one. The freeze stays global.
 
+Which law first? `soma law app.cell --graph` gives the graph of the laws: what each depends on (through the
+signals its own signals call), an order of work — a law after the laws it depends on — and the laws of a CYCLE,
+which are played together. It also names the signals under NO law: no rule is owed by them, so nothing holds
+them to one; the last line of `soma check` counts them (`N signals under no law`).
+
+Freeze law by law: `soma skeleton app.cell --freeze --law lois/x.law` freezes the skeletons that hold a signal of
+that law, once the laws it depends on are frozen; the laws of a cycle are frozen together. The other skeletons stay
+open and may still change. `--freeze` alone completes the lock; `--amend` on such a lock accepts a change of what it
+holds and freezes nothing more. Two limits: the unit is the SKELETON (the freeze names the signals of another law, and those under no law, frozen with it),
+and the `[verify]` tables of soma.toml are held by the whole freeze only.
+
 The loop for a large program: read `soma docs skeleton --brief` → write the
 skeletons → `soma check` (every frame names things that exist; an edge no
 signal moves, a slot no signal writes are warnings) → `soma doctor --program`
@@ -1736,13 +1747,20 @@ cell test LargePaymentIsReported under "SAN-05" {
   - on a frame that has a guarded edge (`moves a -> b when Other.state`):
     **proved** on every path;
   - at the end of a `require … else Tag "…"` (same line): **checked** at
-    run time. A helper of the cell that the handler calls counts;
+    run time. A helper of the cell that the handler calls counts. The
+    message of the refusal ends with ` — rule "ID"`: a test written from
+    the law matches the id, whatever tag the body chose;
   - as a statement of its own, in the branch that handles the case — an
     order recorded then rejected, a share withheld while the others are
     paid: **handled**. Nothing checks the branch does what the rule says;
     only its tests do. Prefer a refusal when the case can be refused.
 - `exempt "ID" "why"` — a clause of a signal: the rule does not apply to
   it. The reason is required and is read by a reviewer.
+- `realizes "ID"` — a clause of a signal: it owes that ONE rule, and no
+  other rule about the rule's terms. For a term wider than what the signal
+  does, instead of a list of `exempt`. It still owes the rule it names; the
+  rules it does not name are yours to have judged. Not for a rule with a
+  formal reading: that one is served by `realizes Action(args)`.
 - `cell test Name under "ID", "ID2" { … }` — the tests that show a rule at
   work. They may be in another `.cell` file beside soma.toml, or in `tests/`.
 
@@ -2029,6 +2047,18 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 4.1.0: the laws of a program seen together, and four judgments the
+tools could not make. `soma law app.cell --graph`: what each law depends on,
+an order of work, the cycles, the signals under no law. `soma skeleton
+app.cell --freeze --law lois/x.law`: a law is frozen after the laws it
+depends on, the others stay open. `realizes "ID"`: a signal owes one rule,
+not every rule about a term. `mock Cell.h for ("a", _) reply`: a simulated
+neighbour refuses a call it was not written for. `soma verify` names the
+terminal state a liveness proof rests on; a refusal `under "ID"` names its
+rule; `soma check` says a literal key in `__` the storage will refuse.
+`soma check app.cell --target native` reports, route by route, what a strict
+native build would compile (a report: no native service is built).
 
 Soma 4.0.1: a defect of 4.0.0 — `soma next` said `"open_questions": 0`, and
 did not name the questions for the owner of the law, on any answer handed

@@ -746,6 +746,18 @@ impl<'a, 'b> Cx<'a, 'b> {
                 }
             }
         }
+        // a literal key in `__`: the storage keeps those for itself and refuses
+        // the write when it is made — the signal can never succeed
+        if matches!(method, "set" | "put") && args.len() == 2 && self.slots.contains_key(target) {
+            if let Some(k) = args.first() {
+                if let Expr::Literal(Literal::String(key)) = &k.node {
+                    if key.starts_with("__") {
+                        self.out.push(TypeIssue { join: None, advisory: true, kind: "type_mismatch", span: k.span, message: format!(
+                            "`{target}.{method}(\"{key}\", …)` will fail every time it runs: keys starting with `__` are kept by the storage (kind `type`) — use another prefix, or map the name to a key of your own before it reaches the slot") });
+                    }
+                }
+            }
+        }
         let (Some(slot), Some((v, vt))) = (self.slots.get(target).cloned(), args.last().zip(arg_tys.last())) else { return };
         let elem = match (&slot, method, args.len()) {
             (Ty::Map(e), "set" | "put", 2) | (Ty::List(e), "push", 1) | (Ty::List(e), "set", 2) => (**e).clone(),

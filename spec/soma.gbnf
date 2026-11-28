@@ -39,7 +39,7 @@ frame-moves ::= "moves" ws1 ( frame-path ws ":" ws )? frame-edge ( ws "," ws fra
 frame-path ::= name ( "." name )?
 frame-edge ::= ( name | "*" ) ws "->" ws ( name | "*" ) ( ws1 "when" ws1 frame-path ( ws "||" ws frame-path )* ( ws1 "via" ws1 name )? )?
 law-realizes ::= "realizes" ws1 law-binding ( ws "," ws law-binding )*
-law-binding ::= name ( ws "(" ws ( law-arg ( ws "," ws law-arg )* ws )? ")" )?
+law-binding ::= name ( ws "(" ws ( law-arg ( ws "," ws law-arg )* ws )? ")" )? | string
 law-arg ::= name ( ws1 "via" ws1 name )? | "-"? number | string
 law-silent ::= "silent" ( ws1 string )?
 frame-entry ::= "entry"
@@ -82,7 +82,9 @@ variant ::= name ( ws "(" ws type ( ws "," ws type )* ws ")" | ws "{" params "}"
 test-rule ::= assert | assert-fails | mock | property | let
 assert ::= "assert" ws1 expr
 assert-fails ::= "assert_fails" ws1 expr ( ws "matching" ws string )?
-mock ::= "mock" ws1 name ( "." name )? ( hws "error" hws string | hws expr )?
+mock ::= "mock" ws1 name ( "." name )? mock-expects? ( hws "error" hws string | hws expr )?
+mock-expects ::= ws1 "for" ws "(" ws ( mock-arg ( ws "," ws mock-arg )* ws )? ")"
+mock-arg ::= "_" | expr
 property ::= "property" ws1 string ws "forall" ws1 name ws ":" ws type ws1 "in" ws1 expr ( ws ".." ws expr )? ( ws1 "count" ws1 number )? ws1 "ensures" ws1 expr
 
 # ── Statements ──────────────────────────────────────────────────

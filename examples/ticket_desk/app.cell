@@ -1,0 +1,112 @@
+// A ticket desk of twenty seats, under the law in lois/desk.law.
+// The reference application of the native and web specification: the same
+// program must behave the same under every engine that runs it.
+//
+// This file is the SKELETON. The bodies are in lib/desk.cell.
+use lib::desk
+
+cell type Booking = String                              // a booking, by its id
+cell type Seats = Int where value >= 0 && value <= 20   // a number of seats of the house
+
+// What the desk answers to a command.
+cell type Receipt { variants { Receipt { booking: Booking, seats: Seats, available: Seats, replayed: Bool } } }
+
+skeleton Desk {
+    memory {
+        quantity: Map<Booking, Seats> [persistent]    // booking -> the seats it asked for
+        taken:    Map<String, Seats> [persistent]     // "house" -> seats held by active bookings
+        invariant taken >= 0 && taken <= 20
+        held taken from quantity by recount
+    }
+
+    state booking {
+        initial: none
+        none -> active
+        active -> cancelled
+    }
+
+    // The correspondence: where each state of the law lives in the program.
+    maps known(b)  = quantity.get(b) != ()
+    maps active(b) = get_status(b) == "active"
+    maps held(b)   = if get_status(b) == "active" { quantity.get(b) ?? 0 } else { 0 }
+
+    face {
+        // Reserves `n` seats under booking `b`. Sent twice, it takes effect once: the id is the command's key.
+        signal reserve(b: Booking, n: Seats) -> Receipt
+            entry
+            writes quantity
+            moves none -> active
+            calls recount, available
+            realizes Reservation(b, n)
+
+        // Reserves `n` seats under `a` and `n` under `b`, both or neither.
+        signal reserve_pair(a: Booking, b: Booking, n: Seats) -> Seats
+            entry
+            calls reserve, available
+
+        // Cancels booking `b` and releases its seats.
+        signal cancel(b: Booking) -> Receipt
+            entry
+            moves active -> cancelled
+            calls recount, available
+            realizes Cancellation(b)
+
+        // The seats still free.
+        signal available() -> Seats
+            entry
+            reads taken
+
+        // Rebuilds the seats taken from the active bookings. Returns them.
+        signal recount() -> Seats
+            internal "called by whoever changes a booking, inside its transaction"
+            reads quantity, booking
+            writes taken
+    }
+}
+
+// ── The recipe: each test names the rule it shows at work, and the case of
+// the conformance matrix (C02 to C06) it is.
+
+cell test AtLeastOneSeat under "DSK-01" {
+    rules {
+        assert_fails Desk.reserve("b0", 0) matching "DSK-01"
+        // C02: a call from inside the program is refused like a call from outside
+        assert_fails Desk.reserve_pair("p1", "p2", 0) matching "DSK-01"
+        assert Desk.available() == 20
+    }
+}
+
+cell test NoDoubleCancellation under "DSK-02" {
+    rules {
+        assert Desk.reserve("b1", 3).available == 17
+        assert Desk.cancel("b1").available == 20
+        assert_fails Desk.cancel("b1") matching "DSK-02"
+        assert_fails Desk.cancel("never") matching "DSK-02"
+        assert Desk.available() == 20
+    }
+}
+
+cell test NeverMoreThanTheHouse under "DSK-03", "DSK-04" {
+    rules {
+        assert Desk.reserve("b1", 12).available == 8
+        assert_fails Desk.reserve("b2", 9) matching "DSK-04"
+        assert Desk.reserve("b2", 8).available == 0
+        assert_fails Desk.reserve("b3", 1) matching "DSK-04"
+        // C04: a failure after a write leaves nothing — the first booking of the pair is undone
+        assert Desk.cancel("b2").available == 8
+        assert_fails Desk.reserve_pair("p1", "p2", 5) matching "DSK-04"
+        assert Desk.available() == 8
+        assert_fails Desk.cancel("p1") matching "DSK-02"
+    }
+}
+
+cell test OnceOnly under "DSK-05" {
+    rules {
+        // C06: the same command twice takes effect once; another content under the same id is refused
+        assert Desk.reserve("b1", 4).replayed == false
+        assert Desk.reserve("b1", 4).replayed == true
+        assert Desk.available() == 16
+        assert_fails Desk.reserve("b1", 5) matching "DSK-05"
+        assert Desk.available() == 16
+    }
+}

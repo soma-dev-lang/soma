@@ -1063,7 +1063,11 @@ fn brief_json(program: &Program, source: &str, skeletons: &[CellSkeleton], sk: &
 /// `soma skeleton FILE --freeze` / `--amend`: write the program's skeletons
 /// to `skeleton.lock`; from then on `soma check` (and run, test, serve,
 /// verify) refuse a program whose skeletons differ from it.
-pub fn cmd_freeze(path: &PathBuf, amend: bool) {
+pub fn cmd_freeze(path: &PathBuf, amend: bool, law: Option<&str>) {
+    if let Some(law) = law {
+        if amend { eprintln!("error: `--amend` rewrites the whole lock: it takes no `--law`"); std::process::exit(4); }
+        return freeze_law(path, law);
+    }
     use crate::checker::lock;
     let source = read_source(path);
     let file_str = path.display().to_string();
@@ -1077,7 +1081,8 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool) {
         std::process::exit(1);
     }
     // what is frozen is what was proven: the bodies will be written against it
-    if !amend && matches!(lock::read(&lock_path), Ok(None)) {
+    // (also when the lock holds some laws only: the whole freeze completes it)
+    if !amend && lock::read(&lock_path).is_ok_and(|l| l.is_none_or(|l| !l.partial.is_empty())) {
         let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
         let entry = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let run = |args: &[&str]| -> Option<serde_json::Value> {
@@ -1110,7 +1115,14 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool) {
             std::process::exit(1);
         }
         (Ok(Some(old)), false) => {
-            let diff = lock::compare(old, &now, old.file == file_name);
+            // (a lock frozen law by law: the whole freeze completes it, when what it holds has not changed)
+            let held: Vec<lock::Entry> = if old.partial.is_empty() { Vec::new() } else { now.iter().filter(|e| old.entries.iter().any(|o| o.name == e.name)).map(copy_entry).collect() };
+            let diff = if old.partial.is_empty() { lock::compare(old, &now, old.file == file_name) } else { lock::compare(old, &held, old.file == file_name) };
+            if diff.is_empty() && old.file == file_name && !old.partial.is_empty() {
+                if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &now, &[])) { eprintln!("error: cannot write {}: {}", lock_path.display(), e); std::process::exit(1); }
+                println!("froze {} — the whole program now: {} skeletons (it held the laws {})", lock_path.display(), skeleton_count(&now), old.partial.join(", "));
+                return;
+            }
             if diff.is_empty() && old.file == file_name {
                 println!("{} already holds these {} skeleton{}", lock_path.display(), skeleton_count(&now), if skeleton_count(&now) == 1 { "" } else { "s" });
                 return;
@@ -1124,6 +1136,16 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool) {
             std::process::exit(1);
         }
         (Err(why), true) => println!("replacing {}, which {}", lock_path.display(), why),
+        // a lock frozen law by law stays one: `--amend` accepts the change of what it holds, and freezes nothing more
+        (Ok(Some(old)), true) if !old.partial.is_empty() && old.file == file_name => {
+            let held: Vec<lock::Entry> = now.iter().filter(|e| old.entries.iter().any(|o| o.name == e.name)).map(copy_entry).collect();
+            let diff = lock::compare(old, &held, true);
+            if diff.is_empty() { println!("nothing to amend: the skeletons {} holds are unchanged (it holds the laws {})", lock_path.display(), old.partial.join(", ")); return; }
+            for d in &diff { println!("{}", d); }
+            if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &held, &old.partial)) { eprintln!("error: cannot write {}: {}", lock_path.display(), e); std::process::exit(1); }
+            println!("amended {} — it still holds the laws {} only", lock_path.display(), old.partial.join(", "));
+            return;
+        }
         (Ok(Some(old)), true) => {
             let diff = lock::compare(old, &now, true);
             // (the comments the lock recorded may have changed with the structure intact)
@@ -1135,7 +1157,7 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool) {
         }
         (Ok(None), _) => {}
     }
-    if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &now)) {
+    if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &now, &[])) {
         eprintln!("error: cannot write {}: {}", lock_path.display(), e);
         std::process::exit(1);
     }
@@ -1143,6 +1165,100 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool) {
     println!("{} {} — {} skeleton{}: {}{}", if replaced { "amended" } else { "froze" }, lock_path.display(), names.len(),
         if names.len() == 1 { "" } else { "s" }, names.join(", "),
         if now.iter().any(|e| e.name == lock::VERIFY_ENTRY) { ", with the edition and the [verify] tables of soma.toml" } else { "" });
+}
+
+fn copy_entry(e: &crate::checker::lock::Entry) -> crate::checker::lock::Entry {
+    crate::checker::lock::Entry { name: e.name.clone(), hash: e.hash.clone(), core: e.core.clone(), text: e.text.clone(), legacy: e.legacy.clone() }
+}
+
+/// `soma skeleton FILE --freeze --law LAW`: freeze the skeletons of one law
+/// — with the laws of its cycle, if it is in one — once the laws it depends
+/// on are frozen. The other skeletons of the program stay open.
+fn freeze_law(path: &PathBuf, law: &str) {
+    use crate::checker::lock;
+    let source = read_source(path);
+    let file_str = path.display().to_string();
+    let tokens = lex_with_location(&source, Some(&file_str));
+    let mut program = parse_with_location(tokens, Some(&source), Some(&file_str));
+    resolve_imports(&mut program, path);
+    let now = lock::fingerprint(&program, path, &source);
+    let lock_path = lock::path_for(path);
+    let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let g = super::scope::graph(path);
+    let Some(block) = g.order.iter().find(|b| b.iter().any(|l| l == law)) else {
+        eprintln!("error: `{}` is not a law of this program — its laws: {}", law, g.laws.iter().map(|l| l.file.clone()).collect::<Vec<_>>().join(", "));
+        std::process::exit(4);
+    };
+    let cells_of = |file: &str| -> Vec<String> { g.laws.iter().find(|l| l.file == file).map(|l| l.cells.iter().cloned().collect()).unwrap_or_default() };
+    let old = match lock::read(&lock_path) {
+        Err(why) => { eprintln!("error: {} {} — restore it (version control), or replace it on purpose: soma skeleton {} --amend", lock_path.display(), why, file_str); std::process::exit(1); }
+        Ok(old) => old,
+    };
+    if let Some(old) = &old {
+        if old.file != file_name { eprintln!("error: {} was written for {} — one lock per directory", lock_path.display(), old.file); std::process::exit(1); }
+        if old.partial.is_empty() { println!("{} already holds the whole program: there is nothing to freeze law by law", lock_path.display()); return; }
+        // what is already held has not moved
+        let held: Vec<lock::Entry> = now.iter().filter(|e| old.entries.iter().any(|o| o.name == e.name)).map(copy_entry).collect();
+        let diff = lock::compare(old, &held, true);
+        if !diff.is_empty() {
+            eprintln!("error: a skeleton {} already holds has changed — restore it, or accept the change on purpose: soma skeleton {} --amend", lock_path.display(), file_str);
+            for d in &diff { eprintln!("{}", d); }
+            std::process::exit(1);
+        }
+        if block.iter().all(|l| old.partial.contains(l)) { println!("{} already holds {}", lock_path.display(), block.join(" + ")); return; }
+    }
+    // the laws it depends on are frozen first
+    let frozen: Vec<String> = old.as_ref().map(|o| o.partial.clone()).unwrap_or_default();
+    let mut waits: Vec<String> = block.iter().flat_map(|l| g.depends.iter().find(|(f, _)| f == l).map(|(_, on)| on.clone()).unwrap_or_default())
+        .filter(|d| !block.contains(d) && !frozen.contains(d)).collect();
+    waits.sort(); waits.dedup();
+    if !waits.is_empty() {
+        eprintln!("error: {} depends on {} not frozen yet: {} — freeze {} first (`soma law {} --graph` gives the order)", block.join(" + "),
+            if waits.len() == 1 { "a law" } else { "laws" }, waits.join(", "), if waits.len() == 1 { "it" } else { "them" }, file_str);
+        std::process::exit(1);
+    }
+    // what is frozen is what was proven — in the perimeter of each law of the block
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let run = |args: &[&str]| -> Option<serde_json::Value> {
+        let out = std::process::Command::new(std::env::current_exe().ok()?).args(args).current_dir(dir).stdin(std::process::Stdio::null()).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        serde_json::from_str(&text[text.find('{')?..]).ok()
+    };
+    for l in block {
+        if let Some(c) = run(&["check", &file_name, "--law", l, "--json"]) {
+            let errors = c["error_count"].as_u64().unwrap_or_else(|| c["errors"].as_array().map_or(0, |e| e.len() as u64));
+            if errors > 0 { eprintln!("error: {} does not check in the perimeter of {} ({} error{}) — `soma check {} --law {}`, then freeze", file_str, l, errors, if errors == 1 { "" } else { "s" }, file_str, l); std::process::exit(1); }
+        }
+        if let Some(v) = run(&["verify", &file_name, "--law", l, "--json"]) {
+            if v["passed"] == false { eprintln!("error: `soma verify {} --law {}` fails ({}) — what is frozen is what was proven", file_str, l, v["verdict"].as_str().unwrap_or("VERIFY FAILED")); std::process::exit(1); }
+        }
+    }
+    let mut names: Vec<String> = block.iter().flat_map(|l| cells_of(l)).collect();
+    names.sort(); names.dedup();
+    let mut entries: Vec<lock::Entry> = old.as_ref().map(|o| now.iter().filter(|e| o.entries.iter().any(|x| x.name == e.name)).map(copy_entry).collect()).unwrap_or_default();
+    let added: Vec<String> = names.iter().filter(|n| !entries.iter().any(|e| &e.name == *n) && now.iter().any(|e| &e.name == *n)).cloned().collect();
+    for e in now.iter().filter(|e| added.contains(&e.name)) { entries.push(copy_entry(e)); }
+    let mut partial = frozen.clone();
+    partial.extend(block.iter().cloned());
+    let open = now.iter().filter(|e| e.name != lock::VERIFY_ENTRY && !entries.iter().any(|x| x.name == e.name)).count();
+    if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &entries, &partial)) { eprintln!("error: cannot write {}: {}", lock_path.display(), e); std::process::exit(1); }
+    println!("froze {} in {} — {} skeleton{}: {}{}", block.join(" + "), lock_path.display(), added.len(), if added.len() == 1 { "" } else { "s" },
+        if added.is_empty() { "(those it names were already held)".to_string() } else { added.join(", ") },
+        if block.len() > 1 { " — the laws of a cycle are frozen together" } else { "" });
+    // the unit is the skeleton: say what is frozen with it that the law did not ask for
+    let mine: std::collections::BTreeSet<&String> = g.laws.iter().filter(|l| partial.contains(&l.file)).flat_map(|l| l.signals.iter()).collect();
+    let in_added = |who: &str| added.iter().any(|c| who.starts_with(&format!("{}.", c)));
+    for l in g.laws.iter().filter(|l| !partial.contains(&l.file)) {
+        let along: Vec<&String> = l.signals.iter().filter(|s| in_added(s) && !mine.contains(s)).collect();
+        if !along.is_empty() {
+            println!("also frozen: {} signal{} of {}, a law NOT frozen — {}", along.len(), if along.len() == 1 { "" } else { "s" }, l.file, along.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+        }
+    }
+    let lawless: Vec<&String> = g.under_no_law.iter().map(|(w, _)| w).filter(|w| in_added(w)).collect();
+    if !lawless.is_empty() {
+        println!("also frozen: {} signal{} under no law — {}", lawless.len(), if lawless.len() == 1 { "" } else { "s" }, lawless.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+    }
+    println!("{} law{} frozen of {}; {} skeleton{} still open (the `[verify]` tables of soma.toml are held by the whole freeze only)", partial.len(), if partial.len() == 1 { "" } else { "s" }, g.laws.len(), open, if open == 1 { "" } else { "s" });
 }
 
 fn skeleton_count(entries: &[crate::checker::lock::Entry]) -> usize {

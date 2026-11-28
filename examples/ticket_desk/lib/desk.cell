@@ -1,0 +1,41 @@
+// The FLESH of Desk. No body checks DSK-01 or DSK-02: those refusals are
+// derived from the law and run before the body.
+flesh Desk {
+    on reserve(b, n) {
+        // DSK-05: the booking id is the key of the command — sent twice, it takes effect once
+        let before = quantity.get(b)
+        if before != () {
+            require before == n else KeyReused "DSK-05: booking {b} was made for another quantity" under "DSK-05"
+            return Receipt { booking: b, seats: if get_status(b) == "active" { n } else { 0 }, available: available(), replayed: true }
+        }
+        // DSK-04: never more than the house
+        require n <= available() else SoldOut "DSK-04: {n} seats asked, {available()} left" under "DSK-04"
+        quantity.set(b, n)
+        transition(b, "active")
+        recount()
+        return Receipt { booking: b, seats: n, available: available(), replayed: false }
+    }
+
+    on reserve_pair(a, b, n) {
+        reserve(a, n)
+        reserve(b, n)
+        return available()
+    }
+
+    on cancel(b) {
+        transition(b, "cancelled")
+        recount()
+        return Receipt { booking: b, seats: 0, available: available(), replayed: false }
+    }
+
+    on available() { return 20 - (taken.get("house") ?? 0) }
+
+    on recount() {
+        let total = 0
+        for id in keys(quantity) {
+            if get_status(id) == "active" { total = total + (quantity.get(id) ?? 0) }
+        }
+        taken.set("house", total)
+        return total
+    }
+}

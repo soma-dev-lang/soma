@@ -244,6 +244,17 @@ soma doctor --program app.cell --law lois/billing.law   # what the skeletons of 
 
 Take a domain to the end of the three layers, tests included, before the next one. The freeze stays global.
 
+Which law first? `soma law app.cell --graph` gives the graph of the laws: what each depends on (through the
+signals its own signals call), an order of work — a law after the laws it depends on — and the laws of a CYCLE,
+which are played together. It also names the signals under NO law: no rule is owed by them, so nothing holds
+them to one; the last line of `soma check` counts them (`N signals under no law`).
+
+Freeze law by law: `soma skeleton app.cell --freeze --law lois/x.law` freezes the skeletons that hold a signal of
+that law, once the laws it depends on are frozen; the laws of a cycle are frozen together. The other skeletons stay
+open and may still change. `--freeze` alone completes the lock; `--amend` on such a lock accepts a change of what it
+holds and freezes nothing more. Two limits: the unit is the SKELETON (the freeze names the signals of another law, and those under no law, frozen with it),
+and the `[verify]` tables of soma.toml are held by the whole freeze only.
+
 The loop for a large program: read `soma docs skeleton --brief` → write the
 skeletons → `soma check` (every frame names things that exist; an edge no
 signal moves, a slot no signal writes are warnings) → `soma doctor --program`

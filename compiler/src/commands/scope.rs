@@ -161,3 +161,127 @@ pub fn not_judged(path: &PathBuf, s: &Scope) -> Option<crate::checker::fidelity:
     let sentences = s.rules.len() - s.formal;
     Some(crate::checker::fidelity::restrict(&whole, sentences, &s.signals, &s.cells))
 }
+
+// ── the graph of the laws ────────────────────────────────────────────
+
+/// What `soma law --graph` computes: the perimeter of each law, what each
+/// depends on, an order of work, and the signals under no law.
+pub struct Graph {
+    /// in the order of soma.toml
+    pub laws: Vec<Scope>,
+    /// law (file) -> the laws its frontier belongs to
+    pub depends: Vec<(String, Vec<String>)>,
+    /// the order of work: each block is one law, or the laws of a cycle
+    pub order: Vec<Vec<String>>,
+    /// signals of a skeleton that are of no law: (`Cell.signal`, the laws that call it)
+    pub under_no_law: Vec<(String, Vec<String>)>,
+    pub signals: usize,
+}
+
+pub fn graph(path: &PathBuf) -> Graph {
+    let (program, _) = load(path);
+    let root = crate::project::root(path);
+    let manifest = crate::pkg::manifest::Manifest::load(&root.join("soma.toml")).ok();
+    let loaded = law::load(manifest.as_ref(), &root);
+    let laws: Vec<Scope> = loaded.laws.iter().filter_map(|l| scope(path, &l.file).ok()).collect();
+    let owners = |who: &str| -> Vec<String> { laws.iter().filter(|l| l.signals.contains(who)).map(|l| l.file.clone()).collect() };
+    let depends: Vec<(String, Vec<String>)> = laws.iter().map(|l| {
+        let mut on: Vec<String> = l.frontier.iter().flat_map(|(w, _, _)| owners(w)).filter(|f| f != &l.file).collect();
+        on.sort(); on.dedup();
+        (l.file.clone(), on)
+    }).collect();
+    // an order of work: a law after the laws it depends on. A law is ready when
+    // all it depends on is placed; when none is ready, what is left holds a
+    // cycle — the smallest set of laws that depend only on each other and on
+    // what is placed is played together.
+    let mut order: Vec<Vec<String>> = Vec::new();
+    let mut placed: BTreeSet<String> = BTreeSet::new();
+    while placed.len() < depends.len() {
+        let ready: Vec<String> = depends.iter().filter(|(l, on)| !placed.contains(l) && on.iter().all(|d| placed.contains(d))).map(|(l, _)| l.clone()).collect();
+        if !ready.is_empty() {
+            for l in ready { placed.insert(l.clone()); order.push(vec![l]); }
+            continue;
+        }
+        // the closure of each remaining law over what is not placed; the smallest one is a cycle with nothing before it
+        let mut best: Option<Vec<String>> = None;
+        for (l, _) in depends.iter().filter(|(l, _)| !placed.contains(l)) {
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut todo = vec![l.clone()];
+            while let Some(x) = todo.pop() {
+                if placed.contains(&x) || !seen.insert(x.clone()) { continue; }
+                if let Some((_, on)) = depends.iter().find(|(n, _)| n == &x) { todo.extend(on.iter().cloned()); }
+            }
+            let block: Vec<String> = seen.into_iter().collect();
+            if best.as_ref().is_none_or(|b| block.len() < b.len()) { best = Some(block); }
+        }
+        let block = best.unwrap_or_default();
+        if block.is_empty() { break; }
+        for l in &block { placed.insert(l.clone()); }
+        order.push(block);
+    }
+    // the signals of the skeletons that no law claims, and who calls them
+    let all = frame::build(&program);
+    let mut under_no_law = Vec::new();
+    let mut signals = 0;
+    for sk in all.iter().filter(|s| s.cell.skeleton) {
+        for b in sk.bones.iter().filter(|b| b.in_face) {
+            signals += 1;
+            let who = format!("{}.{}", sk.cell.name, b.name);
+            if !owners(&who).is_empty() { continue; }
+            let callers: Vec<String> = laws.iter().filter(|l| l.frontier.iter().any(|(w, _, _)| w == &who)).map(|l| l.file.clone()).collect();
+            under_no_law.push((who, callers));
+        }
+    }
+    Graph { laws, depends, order, under_no_law, signals }
+}
+
+fn stem(file: &str) -> String {
+    Path::new(file).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string())
+}
+
+/// `soma law app.cell --graph [--json]`: the laws of a program, what each
+/// depends on, the order to work in, and the signals under no law.
+pub fn cmd_graph(path: &PathBuf, json: bool) {
+    let g = graph(path);
+    if g.laws.is_empty() {
+        eprintln!("this program is under no law — name its laws in soma.toml `[law] files`");
+        std::process::exit(1);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "schema": "soma.law.graph/1",
+            "laws": g.laws.iter().map(|l| serde_json::json!({
+                "file": l.file, "law": l.law, "rules": l.rules.len(), "signals": l.signals.len(), "frontier": l.frontier.len(),
+                "depends_on": g.depends.iter().find(|(f, _)| f == &l.file).map(|(_, on)| on.clone()).unwrap_or_default(),
+            })).collect::<Vec<_>>(),
+            "order": g.order,
+            "cycles": g.order.iter().filter(|b| b.len() > 1).collect::<Vec<_>>(),
+            "signals": g.signals,
+            "signals_under_no_law": g.under_no_law.iter().map(|(w, by)| serde_json::json!({ "signal": w, "called_by": by })).collect::<Vec<_>>(),
+        })).unwrap_or_default());
+        return;
+    }
+    let width = g.laws.iter().map(|l| stem(&l.file).len()).max().unwrap_or(0);
+    println!("the laws of {} and what each depends on — through the signals its own signals call\n", path.display());
+    for l in &g.laws {
+        let on = g.depends.iter().find(|(f, _)| f == &l.file).map(|(_, on)| on.iter().map(|d| stem(d)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        println!("  {:<width$}  {:>3} rule{}  {:>3} signal{}  frontier {:>3}   depends on: {}", stem(&l.file), l.rules.len(), if l.rules.len() == 1 { " " } else { "s" }, l.signals.len(), if l.signals.len() == 1 { " " } else { "s" }, l.frontier.len(),
+            if on.is_empty() { "—".to_string() } else { on }, width = width);
+    }
+    println!("\nan order of work — a law after the laws it depends on; the laws of a cycle are played together:\n");
+    for (i, block) in g.order.iter().enumerate() {
+        if block.len() == 1 { println!("  {:>2}. {}", i + 1, stem(&block[0])); }
+        else { println!("  {:>2}. {}   — a cycle: each depends on another of them", i + 1, block.iter().map(|b| stem(b)).collect::<Vec<_>>().join(" + ")); }
+    }
+    let called: Vec<&(String, Vec<String>)> = g.under_no_law.iter().filter(|(_, by)| !by.is_empty()).collect();
+    println!("\nsignals under no law: {} of {} — no rule is owed by them, so nothing holds them to one", g.under_no_law.len(), g.signals);
+    if !called.is_empty() {
+        println!("  called by a law ({}): {}", called.len(), called.iter().take(24).map(|(w, by)| format!("{} ({})", w, by.iter().map(|b| stem(b)).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")
+            + if called.len() > 24 { "; …" } else { "" });
+    }
+    let alone: Vec<&str> = g.under_no_law.iter().filter(|(_, by)| by.is_empty()).map(|(w, _)| w.as_str()).collect();
+    if !alone.is_empty() {
+        println!("  called by no law ({}): {}{}", alone.len(), alone.iter().take(24).cloned().collect::<Vec<_>>().join(", "), if alone.len() > 24 { ", …" } else { "" });
+    }
+    println!("\n(`soma skeleton {} --index --law <file>` shows one law and its frontier; `--json` here lists every signal)", path.display());
+}

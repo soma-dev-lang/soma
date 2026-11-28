@@ -14,6 +14,13 @@ fn soma(d: &std::path::Path, args: &[&str]) -> (String, i32) {
     (format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), o.status.code().unwrap_or(-1))
 }
 
+/// The signals under no law, as `soma check --json` lists them.
+fn v_none(d: &std::path::Path) -> serde_json::Value {
+    let (out, _) = soma(d, &["check", "app.cell", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out[out.find('{').unwrap()..]).expect(&out);
+    v["not_judged"]["signals_under_no_law"].clone()
+}
+
 const LAW: &str = r#"law Stock
 
 entity Sku "A stock keeping unit."
@@ -71,7 +78,9 @@ fn the_last_line_says_what_was_not_judged() {
     assert_eq!(code, 0, "{out}");
     let last = out.lines().last().unwrap();
     // every number, zero included; what no tool judges first, what the frames show after
-    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held)", "{out}");
+    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law", "{out}");
+    // (`level` and `moved` serve, owe and are exempt from no rule)
+    assert_eq!(v_none(&d), serde_json::json!(["Shelf.level", "Shelf.moved"]));
     let (out, _) = soma(&d, &["check", "app.cell", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&out[out.find('{').unwrap()..]).expect(&out);
     let n = &v["not_judged"];
@@ -503,4 +512,188 @@ fn every_answer_of_next_says_the_questions_that_are_open() {
     let v: serde_json::Value = serde_json::from_str(&out[out.find('{').unwrap()..]).expect(&out);
     assert_eq!(v["kind"], "doctor", "{out}");
     assert_eq!(v["open_questions"], 1, "{out}");
+}
+
+// ── 4.1: the graph of the laws ───────────────────────────────────────
+
+const GRAPH: &str = r#"
+skeleton Invoices {
+    memory { settled: Map<String, Bool> [persistent] }
+    face {
+        // Pays invoice `i`.
+        signal pay(i: String) -> Int
+            writes settled
+            calls Ledger.post, Shelf.recount, Clock.today
+            realizes Paid
+    }
+}
+skeleton Ledger {
+    memory {
+        entries: Map<String, Int> [persistent]
+        invariant entries >= 0
+    }
+    face {
+        // Posts under `key`.
+        signal post(key: String) -> Int
+            writes entries
+            calls Invoices.pay
+            realizes Posted
+    }
+}
+skeleton Shelf {
+    memory {
+        units: Map<String, Int> [persistent]
+        invariant units >= 0
+    }
+    face {
+        // Sets the shelf after a count.
+        signal recount(sku: String) -> Int
+            writes units
+            realizes Count
+    }
+}
+skeleton Clock {
+    face {
+        // The day.
+        signal today() -> String
+        // The hour.
+        signal hour() -> Int
+    }
+}
+"#;
+
+#[test]
+fn the_graph_of_the_laws_gives_an_order_names_the_cycles_and_the_signals_under_no_law() {
+    let d = dir("graph");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/paying.law\", \"lois/ledger.law\", \"lois/stock.law\"]\n").unwrap();
+    for (file, law, term, id) in [("paying", "Paying", "Paid", "P-1"), ("ledger", "Booking", "Posted", "L-1"), ("stock", "Stocking", "Count", "K-1")] {
+        std::fs::write(d.join(format!("lois/{file}.law")), format!("law {law}\n\nterm {term} \"A thing that happens.\"\n\nrule \"{id}\" \"It is written down\"\n    about {term}\n")).unwrap();
+    }
+    std::fs::write(d.join("app.cell"), GRAPH).unwrap();
+    let (out, _) = soma(&d, &["law", "app.cell", "--lock"]);
+    assert!(d.join("law.lock").exists(), "{out}");
+    let (out, code) = soma(&d, &["law", "app.cell", "--graph"]);
+    assert_eq!(code, 0, "{out}");
+    // paying calls ledger and stock; ledger calls paying: a cycle, after the law it depends on
+    assert!(out.contains("paying") && out.contains("depends on: ledger, stock"), "{out}");
+    let (first, cycle) = (out.find(" 1. stock").expect(&out), out.find(" 2. ledger + paying").expect(&out));
+    assert!(first < cycle && out.contains("a cycle: each depends on another of them"), "{out}");
+    // the clock is of no law: one of its signals is called by a law, the other by none
+    assert!(out.contains("signals under no law: 2 of 5"), "{out}");
+    assert!(out.contains("called by a law (1): Clock.today (paying)") && out.contains("called by no law (1): Clock.hour"), "{out}");
+    let (out, _) = soma(&d, &["law", "app.cell", "--graph", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out[out.find('{').unwrap()..]).expect(&out);
+    assert_eq!(v["schema"], "soma.law.graph/1");
+    assert_eq!(v["order"], serde_json::json!([["lois/stock.law"], ["lois/ledger.law", "lois/paying.law"]]), "{out}");
+    assert_eq!(v["cycles"].as_array().unwrap().len(), 1, "{out}");
+    // …and the last line of check counts them
+    let (out, _) = soma(&d, &["check", "app.cell"]);
+    assert!(out.lines().last().unwrap().ends_with("2 signals under no law"), "{out}");
+}
+
+#[test]
+fn a_law_is_frozen_after_the_laws_it_depends_on_and_a_cycle_in_one_block() {
+    let d = dir("freeze_law");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/paying.law\", \"lois/ledger.law\", \"lois/stock.law\"]\n").unwrap();
+    for (file, law, term, id) in [("paying", "Paying", "Paid", "P-1"), ("ledger", "Booking", "Posted", "L-1"), ("stock", "Stocking", "Count", "K-1")] {
+        std::fs::write(d.join(format!("lois/{file}.law")), format!("law {law}\n\nterm {term} \"A thing that happens.\"\n\nrule \"{id}\" \"It is written down\"\n    about {term}\n")).unwrap();
+    }
+    std::fs::write(d.join("app.cell"), GRAPH).unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    // the cycle waits for the law it depends on
+    let (out, code) = soma(&d, &["skeleton", "app.cell", "--freeze", "--law", "lois/paying.law"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("depends on a law not frozen yet: lois/stock.law") && !d.join("skeleton.lock").exists(), "{out}");
+    let (out, code) = soma(&d, &["skeleton", "app.cell", "--freeze", "--law", "lois/stock.law"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("1 skeleton: Shelf") && out.contains("1 law frozen of 3; 3 skeletons still open"), "{out}");
+    // an open skeleton may still change; a frozen one may not
+    let app = std::fs::read_to_string(d.join("app.cell")).unwrap();
+    std::fs::write(d.join("app.cell"), app.replace("// The hour.\n        signal hour() -> Int", "// The hour.\n        signal hour() -> Int\n        // The minute.\n        signal minute() -> Int")).unwrap();
+    let (out, _) = soma(&d, &["check", "app.cell"]);
+    assert!(!out.contains("skeleton.lock"), "{out}");
+    std::fs::write(d.join("app.cell"), app.replace("signal recount(sku: String) -> Int", "signal recount(sku: String, by: Int) -> Int")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("skeleton `Shelf` differs from skeleton.lock"), "{out}");
+    std::fs::write(d.join("app.cell"), &app).unwrap();
+    // one law of the cycle freezes both
+    let (out, code) = soma(&d, &["skeleton", "app.cell", "--freeze", "--law", "lois/ledger.law"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("froze lois/ledger.law + lois/paying.law") && out.contains("the laws of a cycle are frozen together"), "{out}");
+    assert!(out.contains("3 laws frozen of 3; 1 skeleton still open"), "{out}");
+    // the whole freeze completes the lock
+    let (out, code) = soma(&d, &["skeleton", "app.cell", "--freeze"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("the whole program now: 4 skeletons"), "{out}");
+    std::fs::write(d.join("app.cell"), app.replace("// The hour.\n        signal hour() -> Int", "// The hour.\n        signal hour() -> Int\n        // The minute.\n        signal minute() -> Int")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("skeleton `Clock` differs"), "{out}");
+}
+
+#[test]
+fn a_skeleton_of_two_laws_frozen_with_the_first_says_what_of_the_second_is_frozen() {
+    let d = dir("freeze_two_laws");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/stock.law\", \"lois/audit.law\"]\n").unwrap();
+    std::fs::write(d.join("lois/stock.law"), "law Stocking\n\nterm Count \"A count of the shelf.\"\n\nrule \"K-1\" \"A count is written down\"\n    about Count\n").unwrap();
+    std::fs::write(d.join("lois/audit.law"), "law Auditing\n\nterm Review \"A review of the shelf.\"\n\nrule \"A-1\" \"A review is signed\"\n    about Review\n").unwrap();
+    std::fs::write(d.join("app.cell"), r#"
+skeleton Shelf {
+    memory {
+        units: Map<String, Int> [persistent]
+        invariant units >= 0
+    }
+    face {
+        // Sets the shelf after a count.
+        signal recount(sku: String) -> Int
+            writes units
+            realizes Count
+        // Reviews the shelf.
+        signal review(sku: String) -> Int
+            reads units
+            realizes Review
+        // The units of `sku`.
+        signal level(sku: String) -> Int
+            reads units
+    }
+}
+"#).unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&d, &["skeleton", "app.cell", "--freeze", "--law", "lois/stock.law"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("also frozen: 1 signal of lois/audit.law, a law NOT frozen — Shelf.review"), "{out}");
+    assert!(out.contains("also frozen: 1 signal under no law — Shelf.level"), "{out}");
+    assert!(std::fs::read_to_string(d.join("skeleton.lock")).unwrap().starts_with("# It holds the skeletons of some laws only"), "the lock does not say it is partial");
+    // the signal of the second law IS frozen: changing it is refused
+    let app = std::fs::read_to_string(d.join("app.cell")).unwrap();
+    std::fs::write(d.join("app.cell"), app.replace("signal review(sku: String) -> Int", "signal review(sku: String, by: String) -> Int")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("skeleton `Shelf` differs from skeleton.lock"), "{out}");
+}
+
+#[test]
+fn a_literal_key_the_storage_keeps_is_said_by_check() {
+    let d = dir("reserved_key");
+    std::fs::write(d.join("app.cell"), "cell Plugins {\n    memory { known: Map<String, Int> [persistent] }\n    on register() {\n        known.set(\"__EXTERNAL__\", 1)\n        return 1\n    }\n    on other() {\n        known.set(\"_one\", 1)\n        let m = map()\n        return 1\n    }\n}\n").unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert_eq!(code, 0, "a warning, not a refusal: {out}");
+    assert_eq!(out.matches("will fail every time it runs: keys starting with `__` are kept by the storage").count(), 1, "{out}");
+    assert!(out.contains("`known.set(\"__EXTERNAL__\", …)`"), "{out}");
+    // …and it does fail when run, as check said
+    let (out, code) = soma(&d, &["run", "app.cell", "register"]);
+    assert!(code != 0 && out.contains("reserved by the storage"), "{out}");
+}
+
+#[test]
+fn verify_says_which_terminal_state_a_liveness_proof_rests_on() {
+    let d = dir("liveness_rests");
+    let app = |extra: &str| format!("cell Pay {{\n    state hold {{\n        initial: open\n        open -> captured\n        open -> voided\n        captured -> refunded\n        captured -> failed\n        refunded -> failed\n{extra}    }}\n    on go() {{ return 1 }}\n}}\n");
+    std::fs::write(d.join("app.cell"), app("")).unwrap();
+    let (out, code) = soma(&d, &["verify", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    // captured and refunded end in `failed` and nowhere else; `open` can also end in `voided`
+    assert!(out.contains("it rests on `failed` alone for 2 states (captured, refunded)"), "{out}");
+    // give them another end: the proof no longer rests on one state
+    std::fs::write(d.join("app.cell"), app("        refunded -> voided\n")).unwrap();
+    let (out, _) = soma(&d, &["verify", "app.cell"]);
+    assert!(out.contains("liveness: every state can eventually reach a terminal state") && !out.contains("it rests on"), "{out}");
 }

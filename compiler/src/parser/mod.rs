@@ -1414,6 +1414,12 @@ impl Parser {
             self.advance();
             let f = frame.get_or_insert_with(FrameDecl::default);
             loop {
+                // `realizes "ID"` (RFC 0007): this signal owes ONE rule, not every rule about a term
+                if let Token::StringLit(id) = self.peek().clone() {
+                    self.advance();
+                    f.realizes.push(format!("\"{}\"", id));
+                    if self.check(&Token::Comma) { self.advance(); continue; } else { break; }
+                }
                 let name = self.expect_any_name()?.0;
                 if self.check(&Token::LParen) {
                     self.advance();
@@ -1872,10 +1878,25 @@ impl Parser {
                         let (h, _) = self.expect_ident()?;
                         format!("{}.{}", name, h)
                     } else { name };
+                    // `mock Cell.h for ("a", _) reply` (RFC 0007): what the call must
+                    // be made with. `for` is a reserved word: no reply starts with it
+                    let mut expects = None;
+                    if self.check(&Token::For) {
+                        self.advance();
+                        self.expect(Token::LParen)?;
+                        let mut args = Vec::new();
+                        while !self.check(&Token::RParen) && !self.is_at_end() {
+                            if matches!(self.peek(), Token::Ident(s) if s == "_") { self.advance(); args.push(None); }
+                            else { args.push(Some(self.parse_expr()?)); }
+                            if self.check(&Token::Comma) { self.advance(); } else { break; }
+                        }
+                        self.expect(Token::RParen)?;
+                        expects = Some(args);
+                    }
                     let is_error = matches!(self.peek(), Token::Ident(s) if s == "error");
                     if is_error { self.advance(); }
                     let reply = self.parse_expr()?;
-                    return Ok(Spanned::new(Rule::MockHandler { name, reply, is_error }, start.merge(self.prev_span())));
+                    return Ok(Spanned::new(Rule::MockHandler { name, reply, is_error, expects }, start.merge(self.prev_span())));
                 }
                 return Err(ParseError::Expected {
                     expected: "think, approve, now, a handler name or Cell.handler (mock think \"reply\" | mock think error \"msg\" | mock approve false | mock now 1700000000 | mock price_check 42 | mock Prices.fetch error \"not_found: down\")".to_string(),

@@ -213,3 +213,89 @@ skeleton Invoices {
     let (out, _) = soma(&d, &["law", "app.cell", "B-03", "--no-run"]);
     assert!(out.contains("awaiting Ledger.card"), "{out}");
 }
+
+// ── RFC 0007: a signal realizes one rule, not a whole term ───────────
+
+const WIDE: &str = "law Desk\n\nterm Change \"A change of an order.\"\n\nrule \"D-1\" \"A change is written in the journal\"\n    about Change\n\nrule \"D-2\" \"A change of price is approved\"\n    about Change\n\nrule \"D-3\" \"A change of address is confirmed to the client\"\n    about Change\n";
+
+fn desk(clause: &str, body: &str) -> String {
+    format!("skeleton Orders {{\n    memory {{ notes: Map<String, String> [persistent] }}\n    face {{\n        // Changes the note of order `o`.\n        signal annotate(o: String, note: String) -> Int\n            writes notes\n            {clause}\n    }}\n}}\nflesh Orders {{\n    on annotate(o: String, note: String) {{\n        {body}\n        notes.set(o, note)\n        return 1\n    }}\n}}\n")
+}
+
+#[test]
+fn a_signal_that_realizes_one_rule_owes_that_rule_only() {
+    let d = dir("one_rule");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/desk.law\"]\n").unwrap();
+    std::fs::write(d.join("lois/desk.law"), WIDE).unwrap();
+    // the term is too wide: the signal owes the three rules
+    std::fs::write(d.join("app.cell"), desk("realizes Change", "under \"D-1\"")).unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.matches("is not served in `Orders.annotate`").count() == 2, "{out}");
+    // one rule: it owes that one, and no exemption is written
+    std::fs::write(d.join("app.cell"), desk("realizes \"D-1\"", "under \"D-1\"")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    // (the two other rules are now served by nothing in the program: that is said of the RULES, not of this signal)
+    assert!(code != 0 && !out.contains("Orders.annotate") && out.matches("is served by nothing in the program").count() == 2, "{out}");
+    // …and it does owe it
+    std::fs::write(d.join("app.cell"), desk("realizes \"D-1\"", "")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("the rule \"D-1\"") && out.contains("is not served in `Orders.annotate`"), "{out}");
+    // a rule no law declares is refused
+    std::fs::write(d.join("app.cell"), desk("realizes \"D-9\"", "")).unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("realizes the rule \"D-9\", a rule no law of the program declares"), "{out}");
+    // the formatter keeps the clause
+    std::fs::write(d.join("app.cell"), desk("realizes \"D-1\"", "under \"D-1\"")).unwrap();
+    soma(&d, &["fmt", "app.cell"]);
+    assert!(std::fs::read_to_string(d.join("app.cell")).unwrap().contains("realizes \"D-1\""), "the clause was lost");
+}
+
+// ── RFC 0007: a mock checks what it is called with ───────────────────
+
+#[test]
+fn a_mock_that_says_its_arguments_refuses_another_call() {
+    let d = dir("mock_args");
+    let app = |rules: &str| format!("cell Invoices {{\n    face {{ signal balance(account: String, day: String) -> Int }}\n    on balance(account: String, day: String) {{ return 0 }}\n}}\ncell Pay {{\n    face {{ signal due(account: String) -> Int }}\n    on due(account: String) {{ return Invoices.balance(account, \"2026-01-31\") }}\n}}\ncell test T {{\n    rules {{\n{rules}\n    }}\n}}\n");
+    // the call it expects, with `_` for any value; and the old forms, unchanged
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\", _) 120\n        assert Pay.due(\"acct-1\") == 120\n        mock Invoices.balance 5\n        assert Pay.due(\"other\") == 5\n        mock Invoices.balance (7)\n        assert Pay.due(\"other\") == 7")).unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("3 passed"), "{out}");
+    // another day: the junction is judged
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\", \"2026-02-28\") 120\n        assert Pay.due(\"acct-1\") == 120")).unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert!(code != 0 && out.contains("Invoices.balance was mocked for (\"acct-1\", \"2026-02-28\") and was called with (\"acct-1\", \"2026-01-31\")"), "{out}");
+    // another number of arguments is another call
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\") 120\n        assert Pay.due(\"acct-1\") == 120")).unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert!(code != 0 && out.contains("was mocked for (\"acct-1\") and was called with"), "{out}");
+    // two answers of the same signal: the one whose arguments fit the call is taken, whatever the order
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-2\", _) 20\n        mock Invoices.balance for (\"acct-1\", _) 10\n        assert Pay.due(\"acct-1\") == 10\n        assert Pay.due(\"acct-2\") == 20")).unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    // …and a call none of them fits uses none
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-2\", _) 20\n        mock Invoices.balance for (\"acct-1\", _) 10\n        assert Pay.due(\"acct-3\") == 10")).unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert!(code != 0 && out.contains("was mocked for (\"acct-2\", _) and for (\"acct-1\", _) and was called with (\"acct-3\", \"2026-01-31\")"), "{out}");
+    // the formatter keeps the form
+    std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\", _) 120\n        assert Pay.due(\"acct-1\") == 120")).unwrap();
+    soma(&d, &["fmt", "app.cell"]);
+    assert!(std::fs::read_to_string(d.join("app.cell")).unwrap().contains("mock Invoices.balance for (\"acct-1\", _) 120"));
+}
+
+#[test]
+fn a_refusal_under_a_rule_names_the_rule() {
+    let d = dir("refusal_cites");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/desk.law\"]\n").unwrap();
+    std::fs::write(d.join("lois/desk.law"), "law Desk\n\nterm Change \"A change of an order.\"\n\nrule \"D-1\" \"A note is not empty\"\n    about Change\n").unwrap();
+    std::fs::write(d.join("app.cell"), "cell Orders {\n    memory { notes: Map<String, String> [persistent] }\n    face {\n        signal annotate(o: String, note: String) -> Int\n            realizes Change\n        signal plain(n: Int) -> Int\n    }\n    on annotate(o: String, note: String) {\n        require len(note) > 0 else EmptyNote \"a note says something\" under \"D-1\"\n        notes.set(o, note)\n        return 1\n    }\n    on plain(n: Int) {\n        require n > 0 else Negative \"n is positive\"\n        return n\n    }\n}\ncell test T under \"D-1\" {\n    rules {\n        assert_fails Orders.annotate(\"o\", \"\") matching \"D-1\"\n        assert_fails Orders.annotate(\"o\", \"\") matching \"EmptyNote: a note says something\"\n    }\n}\n").unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    let (out, _) = soma(&d, &["run", "app.cell", "annotate", "o", ""]);
+    assert!(out.contains("EmptyNote: a note says something — rule \"D-1\""), "{out}");
+    // a refusal under no rule says what it said
+    let (out, _) = soma(&d, &["run", "app.cell", "plain", "0"]);
+    assert!(out.contains("Negative: n is positive") && !out.contains("rule \""), "{out}");
+}

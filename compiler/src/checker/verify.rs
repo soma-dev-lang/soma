@@ -736,8 +736,33 @@ fn verify_state_machine(sm: &StateMachineSection, cell: &CellDef) -> VerifyResul
         .collect();
 
     if stuck.is_empty() {
+        // what the proof rests on: with two terminal states or more, the states
+        // that can reach ONE of them and no other. Liveness holds for them
+        // through that state alone — give it a way out and it fails for all of
+        // them. A proof that rests on an error state passes all the same, so it is said.
+        let mut rests = String::new();
+        if terminals.len() >= 2 {
+            let mut alone: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+            for st in states.iter().filter(|st| reachable.contains(*st) && !terminals.contains(*st)) {
+                let mut seen: HashSet<String> = HashSet::new();
+                let mut todo = vec![st.clone()];
+                let mut ends: Vec<String> = Vec::new();
+                while let Some(x) = todo.pop() {
+                    if !seen.insert(x.clone()) { continue; }
+                    if terminals.contains(&x) { ends.push(x); continue; }
+                    for (from, to, _) in &edges { if from == &x { todo.push(to.clone()); } }
+                }
+                if ends.len() == 1 { alone.entry(ends.remove(0)).or_default().push(st.clone()); }
+            }
+            let parts: Vec<String> = alone.into_iter().map(|(t, mut sts)| {
+                sts.sort();
+                format!("on `{}` alone for {} state{} ({}{})", t, sts.len(), if sts.len() == 1 { "" } else { "s" },
+                    sts.iter().take(6).cloned().collect::<Vec<_>>().join(", "), if sts.len() > 6 { ", …" } else { "" })
+            }).collect();
+            if !parts.is_empty() { rests = format!(" — it rests {}: no other terminal state is reachable from there", parts.join("; ")); }
+        }
         result.checks.push(VerifyCheck::Pass(
-            "liveness: every state can eventually reach a terminal state".to_string()
+            format!("liveness: every state can eventually reach a terminal state{}", rests)
         ));
     } else if reactive {
         result.checks.push(VerifyCheck::Pass(

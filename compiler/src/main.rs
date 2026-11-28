@@ -128,6 +128,9 @@ enum Commands {
         /// Output as JSON (for agents)
         #[arg(long)]
         json: bool,
+        /// `native`: what a strict native build would compile, route by route — the handlers each route reaches and, for one that does not compile, the first construct that blocks it with the path of calls
+        #[arg(long, value_name = "TARGET")]
+        target: Option<String>,
         /// Only the perimeter of one law (a file of soma.toml `[law] files`): its rules, the signals that serve or owe them, their cells
         #[arg(long, value_name = "LAW_FILE")]
         law: Option<String>,
@@ -299,6 +302,9 @@ enum Commands {
         /// Only one law of the program (a file of soma.toml `[law] files`): its rules, and what speaks of them
         #[arg(long, value_name = "LAW_FILE")]
         law: Option<String>,
+        /// The graph of the laws: what each depends on (through what its signals call), an order of work, the cycles to be played together, and the signals under no law
+        #[arg(long)]
+        graph: bool,
         /// The dictionary the owner of the law reviews: each state and its `maps`, each action and the signals that realize it, each `silent` signal and its reason
         #[arg(long)]
         map: bool,
@@ -628,7 +634,11 @@ fn main_inner() {
     }
 
     match cli.command {
-        Commands::Check { file, json, law } => {
+        Commands::Check { file, json, target: Some(t), .. } => {
+            if t != "native" { eprintln!("error: unknown target `{}` — the target a report exists for is `native`", t); std::process::exit(4); }
+            commands::native_report::cmd_native_report(&file, json)
+        }
+        Commands::Check { file, json, law, .. } => {
             if file.is_dir() { run_over_dir("check", &file, json, &[]); }
             commands::check::cmd_check(&file, json, &mut registry, law.as_deref())
         }
@@ -807,7 +817,7 @@ fn main_inner() {
         }
         Commands::Skeleton { file, signal, json, index, split, freeze, amend, full, law } => {
             commands::skeleton::BRIEF_FULL.with(|f| f.set(full));
-            if freeze || amend { commands::skeleton::cmd_freeze(&file, amend) }
+            if freeze || amend { commands::skeleton::cmd_freeze(&file, amend, law.as_deref()) }
             else if let Some(l) = law.as_deref().filter(|_| index || signal.is_none()) { commands::scope::cmd_index(&file, l, json) }
             else if index { commands::skeleton::cmd_index(&file) }
             else { commands::skeleton::cmd_skeleton(&file, signal.as_deref(), json, split) }
@@ -815,7 +825,8 @@ fn main_inner() {
         Commands::Rename { file, signal, new_name, dry_run } => commands::refs::cmd_rename(&file, &signal, &new_name, dry_run),
         Commands::Refs { file, signal, json } => commands::refs::cmd_refs(&file, &signal, json),
         Commands::Holes { file, only, json } => commands::skeleton::cmd_holes(&file, only.as_deref(), json),
-        Commands::Law { file, rule, todo, lock, json, map, no_run, questions, law } => commands::law::cmd_law(&file, rule.as_deref(), todo, lock, json, map, no_run, questions, law.as_deref()),
+        Commands::Law { file, json, graph: true, .. } => commands::scope::cmd_graph(&file, json),
+        Commands::Law { file, rule, todo, lock, json, map, no_run, questions, law, .. } => commands::law::cmd_law(&file, rule.as_deref(), todo, lock, json, map, no_run, questions, law.as_deref()),
         Commands::Docs { topic, brief } => commands::docs::cmd_docs(&if brief { format!("{}-brief", topic) } else { topic }),
         Commands::Fmt { paths, check, json } => commands::fmt::cmd_fmt(&paths, check, json),
         Commands::Eval { file, handler, dataset, grade, threshold, json } => commands::eval::cmd_eval(&file, &handler, &dataset, &grade, threshold, json),

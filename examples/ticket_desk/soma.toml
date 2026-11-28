@@ -1,0 +1,14 @@
+[package]
+name = "ticket_desk"
+version = "0.1.0"
+edition = "2027"
+
+[law]
+files = ["lois/desk.law"]
+
+# what THIS lifecycle must do — proven by `soma verify`
+[verify]
+deadlock_free = true
+
+[verify.after.cancelled]
+never = ["active"]
