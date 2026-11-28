@@ -423,12 +423,33 @@ fn first_thing(path: &PathBuf, only: Option<&str>, scope: Option<&super::scope::
 pub fn cmd_next(path: &PathBuf, only: Option<&str>, json: bool, law: Option<&str>) {
     if !path.is_file() { fail(format!("{}: no such program — `soma next app.cell`", path.display())); }
     let scope = law.map(|l| super::scope::scope_or_exit(path, l));
-    let item = first_thing(path, only, scope.as_ref());
+    let mut item = first_thing(path, only, scope.as_ref());
+    // RFC 0008: in a project of modules, what the laws get wrong comes first
+    // (it is their owner's), then the lowest module that is not finished
+    let mut for_owner = false;
+    if scope.is_none() && only.is_none() && item.kind != "load" {
+        let (loaded, _) = super::modules::load(path);
+        let chosen = loaded.modules;
+        let defect = loaded.formal_errors.iter().find(|(k, _)| k.starts_with("law_owned") || k.starts_with("law_uses") || *k == "law_not_visible" || *k == "law_foreign_action");
+        if let Some((_, m)) = defect {
+            let (dir, _) = dir_and_name(path);
+            item = Item { kind: "laws", target: m.split(": ").next().unwrap_or("").to_string(), reason: m.clone(), command: format!("soma law {} --modules", dir.display()), then: Some("a law is changed by the person who owns it; `soma law <file> --lock` records it".to_string()) };
+            for_owner = true;
+        } else if chosen && !["complete", "question", "doctor"].contains(&item.kind) {
+            for name in crate::checker::law::order(&loaded.laws) {
+                let Ok(sc) = super::scope::scope(path, &name) else { continue };
+                let one = first_thing(path, None, Some(&sc));
+                if one.kind == "complete" { continue; }
+                item = Item { reason: format!("in the module {} — the lowest that is not finished (a law after the laws it uses): {}", name, one.reason), ..one };
+                break;
+            }
+        }
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "schema": "soma.next/1", "kind": item.kind, "target": item.target, "reason": item.reason,
             "command": if item.command.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(item.command.clone()) }, "then": item.then,
-            "for": if item.kind == "question" { "owner" } else { "agent" },
+            "for": if item.kind == "question" || for_owner { "owner" } else { "agent" },
             "open_questions": OPEN_QUESTIONS.with(|n| n.get()),
         })).unwrap_or_default());
     } else if item.kind == "complete" {
@@ -444,5 +465,5 @@ pub fn cmd_next(path: &PathBuf, only: Option<&str>, json: bool, law: Option<&str
             println!("  ({} question{} open for the owner of the law — `soma law {} --questions`; what waits for an answer is not handed out)", open, if open == 1 { "" } else { "s" }, path.display());
         }
     }
-    std::process::exit(match item.kind { "complete" => 0, "load" => 2, "question" => 3, _ => 1 });
+    std::process::exit(match item.kind { "complete" => 0, "load" => 2, "question" | "laws" => 3, _ => 1 });
 }

@@ -1,6 +1,13 @@
-// The FLESH of Shop: one body per signal, each inside the frame its signal
+// The FLESH of Desk and of Shop: one body per signal, each inside the frame its signal
 // declares in app.cell. No body checks PAY-01 or PAY-02: those refusals are
 // derived from the law and run before the body.
+flesh Desk {
+    on close(o) {
+        transition(o, "closed")
+        return "closed"
+    }
+}
+
 flesh Shop {
     on capture(o, n) {
         taken.set(o, (taken.get(o) ?? 0) + n)
@@ -15,11 +22,6 @@ flesh Shop {
         under "PAY-04"
         journal.set(o, Entry { amount: n, reason: reason })
         return before + n
-    }
-
-    on close(o) {
-        transition(o, "closed")
-        return "closed"
     }
 
     on refundable(o) { return (taken.get(o) ?? 0) - (back.get(o) ?? 0) }

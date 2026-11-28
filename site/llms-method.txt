@@ -73,6 +73,11 @@ this method nobody has to.
    can be written before the program exists. Lock it (`soma law app.cell
    --lock`). If you are the agent and the law is silent on what you need,
    ask; do not write the rule yourself.
+   **Several laws: the laws AND their graph.** A module is a law (`soma
+   docs modules`): each says what it leans on (`uses Account`) and what it
+   lets the others name (`export entity …`). `soma law . --modules` judges
+   the laws alone, before any skeleton, until it says "no defect"; the
+   owner locks. The cutting of the program is fixed here, by the law.
 2. **Write the skeleton.** Memory and its invariants, the state machines,
    and for each signal its frame: `reads`, `writes`, `calls`, `moves`, and
    `realizes` when the signal is an action the law speaks of; a `maps` for
@@ -82,6 +87,12 @@ this method nobody has to.
    the mirror (`soma doctor --program app.cell`), then freeze it (`soma
    skeleton app.cell --freeze` — refused until it checks and verifies).
    The last line of `verify` names the law it was given under.
+   With several laws, ONE MODULE AT A TIME, from the bottom: `soma module
+   app.cell Law` is all there is to read for it; its skeletons say `of
+   Law`; a call the law does not allow is refused (E0156) — remove it, or
+   carry it to the owner as a missing `uses`. Freeze the module, write its
+   flesh and its tests (`soma test --module Law`), then the next one up.
+   After a change in a frozen module: `soma test --affected Law`.
 3. **Write a test that fails.** A scenario from the life of the business —
    a day of the fund, a refused order — not a walk through the code. See it
    fail before the body exists: a test that has never failed has shown

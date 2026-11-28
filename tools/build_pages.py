@@ -415,6 +415,8 @@ GUIDES = [
      "What a flesh body may do, and how `soma check` holds it to its frame."),
     ("law", "site/llms-law.txt", "The law: business rules outside the code",
      "A `.law` file of terms and rules that names no code; `realizes`, `under` and `exempt` align the program on it, and `soma check` reports a rule a path forgot."),
+    ("modules", "site/llms-modules.txt", "Modules: a program under several laws, by pieces",
+     "A module is a law: `uses` and `export` in the law, `of` on a skeleton; calls go down, events go up; what holds of the whole when it holds of each module, and what is only measured."),
     ("agents", "site/llms-agents.txt", "Agents, think() and hordes",
      "LLM calls inside a state machine: think(), tools, budgets, [task] handlers and hordes."),
     ("native", "site/llms-native.txt", "Native handlers",

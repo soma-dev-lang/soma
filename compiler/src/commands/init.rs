@@ -47,7 +47,7 @@ pub fn cmd_init(name: Option<&str>, skeleton: bool, law: bool) {
     let mut manifest = pkg::Manifest::new(&project_name);
     // a skeleton says what its lifecycle must do: one property, proven by `soma verify`
     if skeleton || law { manifest.verify.eventually = vec!["closed".to_string()]; }
-    if law { manifest.law.files = vec!["lois/payments.law".to_string()]; }
+    if law { manifest.law.files = vec!["lois/orders.law".to_string(), "lois/payments.law".to_string()]; }
     manifest.save(&manifest_path).unwrap_or_else(|e| {
         eprintln!("error: {}", e);
         process::exit(1);
@@ -68,6 +68,7 @@ pub fn cmd_init(name: Option<&str>, skeleton: bool, law: bool) {
         fs::write(project_dir.join("lib").join("shop.cell"), LAW_FLESH).ok();
         fs::create_dir_all(project_dir.join("lois")).ok();
         fs::write(project_dir.join("lois").join("payments.law"), LAW_FILE).ok();
+        fs::write(project_dir.join("lois").join("orders.law"), LAW_BELOW).ok();
         // the owner of a law locks it; the example comes reviewed
         if let Ok(me) = std::env::current_exe() {
             let _ = process::Command::new(me).args(["law", "app.cell", "--lock"]).current_dir(&project_dir).output();
@@ -98,7 +99,8 @@ pub fn cmd_init(name: Option<&str>, skeleton: bool, law: bool) {
     println!("");
     println!("  {}soma.toml        project manifest", rel_prefix);
     if law {
-        println!("  {}lois/payments.law the law — entities, states, actions, four rules (three formal, one sentence); law.lock holds it", rel_prefix);
+        println!("  {}lois/orders.law   a law — what an order is, one rule; it exports `Order` and `closed`", rel_prefix);
+        println!("  {}lois/payments.law a law that `uses Orders` — four rules (three formal, one sentence); law.lock holds both", rel_prefix);
         println!("  {}app.cell         the skeleton — types, memory, the lifecycle, the `maps`, each signal's frame; a test under each rule", rel_prefix);
         println!("  {}lib/shop.cell    the flesh — the handler bodies", rel_prefix);
     } else if skeleton {
@@ -121,6 +123,7 @@ pub fn cmd_init(name: Option<&str>, skeleton: bool, law: bool) {
     if law {
         println!("  soma law app.cell                # each rule: where it is served and how, its tests");
         println!("  soma law app.cell --map          # the law and the program side by side");
+        println!("  soma law . --modules             # the two laws as modules: what each owns, exports, uses");
         println!("  soma doctor --program app.cell   # what the skeleton uses of the language, and what it does not state");
         println!("  soma attack app.cell             # search for a trace that refutes a rule");
         println!("  soma run app.cell capture o1 500");
@@ -398,6 +401,7 @@ cell test CounterTests {
 const LAW_SKELETON: &str = include_str!("starter_law/app.cell");
 const LAW_FLESH: &str = include_str!("starter_law/shop.cell");
 const LAW_FILE: &str = include_str!("starter_law/payments.law");
+const LAW_BELOW: &str = include_str!("starter_law/orders.law");
 
 const STARTER_FLESH: &str = r#"// The flesh of `skeleton Counter` (app.cell): handler bodies, nothing else.
 // A parameter's type comes from the skeleton's signal. `reset` is not here:

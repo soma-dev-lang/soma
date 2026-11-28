@@ -253,7 +253,7 @@ fn a_signal_that_realizes_one_rule_owes_that_rule_only() {
     soma(&one, &["law", "app.cell", "--lock"]);
     let (out, code) = soma(&one, &["check", "app.cell"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.lines().last().unwrap().ends_with("1 signal that realizes one rule, not a term"), "{out}");
+    assert!(out.lines().last().unwrap().contains("1 signal that realizes one rule, not a term"), "{out}");
     // the formatter keeps the clause
     std::fs::write(d.join("app.cell"), desk("realizes \"D-1\"", "under \"D-1\"")).unwrap();
     soma(&d, &["fmt", "app.cell"]);
@@ -345,4 +345,18 @@ cell test MissingLine under "B-01b" {
     // …and it is said again from what was kept of the run
     let (out, _) = soma(&d, &["law", "app.cell", "--todo"]);
     assert!(out.contains("the law refuses its call first, for the rule \"B-01\""), "{out}");
+}
+
+#[test]
+fn a_test_that_passes_with_a_mock_left_over_is_not_said_to_fail_by_soma_law() {
+    let d = dir("note_not_failure");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/desk.law\"]\n").unwrap();
+    std::fs::write(d.join("lois/desk.law"), "law Desk\n\nterm Change \"A change of an order.\"\n\nrule \"D-1\" \"A note is not empty\"\n    about Change\n").unwrap();
+    // the refusal comes before the call of `Clock.today`: the mock is left over, and `soma test` notes it
+    std::fs::write(d.join("app.cell"), "cell Clock {\n    face { signal today() -> String }\n    on today() { return \"d\" }\n}\ncell Orders {\n    memory { notes: Map<String, String> [persistent] }\n    face {\n        signal annotate(o: String, note: String) -> Int\n            realizes Change\n    }\n    on annotate(o: String, note: String) {\n        require len(note) > 0 else EmptyNote \"a note says something\" under \"D-1\"\n        notes.set(o, note + Clock.today())\n        return 1\n    }\n}\ncell test Noted under \"D-1\" {\n    rules {\n        mock Clock.today \"2026-01-01\"\n        assert_fails Orders.annotate(\"o\", \"\") matching \"EmptyNote\"\n        assert Orders.annotate(\"o\", \"x\") == 1\n    }\n}\n").unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert!(code == 0 && out.contains("unused after line"), "the fixture must leave a mock over: {out}");
+    let (out, _) = soma(&d, &["law", "app.cell"]);
+    assert!(out.contains("Noted (passes)") && !out.contains("FAILS") && !out.contains("FAILING"), "{out}");
 }

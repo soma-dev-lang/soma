@@ -50,6 +50,11 @@ pub struct NotJudged {
     /// signals that say `realizes "ID"`: they owe ONE rule, and the rules
     /// they do not name are nobody's to check (RFC 0007). `None`: no law.
     pub one_rule: Option<Vec<String>>,
+    /// RFC 0008: the modules of the program and what was measured between
+    /// them. `None`: the program is under no law.
+    pub modules: Option<crate::checker::modules::Measure>,
+    /// a law says `uses` or `export`
+    pub laws_chosen: bool,
     /// for each second path, the parameters it is one for: (`Cell.signal`, [`name: Entity`])
     pub second_path_params: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -95,6 +100,10 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
         ..Default::default()
     };
 
+    if out.under_law {
+        out.modules = Some(crate::checker::modules::analyse(program, &loaded).measure);
+        out.laws_chosen = loaded.modules;
+    }
     // who is called, and what is heard: over every cell of the program
     let mut called: BTreeSet<String> = BTreeSet::new();
     let mut emitted: BTreeSet<String> = BTreeSet::new();
@@ -151,6 +160,33 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
         out.one_rule = Some(skeletons.iter().flat_map(|sk| sk.bones.iter().filter(|b| b.frame.realizes.iter().any(|t| t.starts_with('"')))
             .map(move |b| format!("{}.{}", sk.cell.name, b.name))).collect());
     }
+    // what a signal reaches: through its calls, the calls of what it calls,
+    // and the events it emits — an event `e` reaches every signal named `e`
+    // that hears it. One call deep was not enough: a signal that reaches the
+    // guarded signal through two others was said to be a second path, and a
+    // source writer whose event the holder's cell hears, to leave the slot stale.
+    let mut next: std::collections::BTreeMap<String, BTreeSet<String>> = std::collections::BTreeMap::new();
+    for sk in &all {
+        for b in &sk.bones {
+            let who = format!("{}.{}", sk.cell.name, b.name);
+            let to = next.entry(who).or_default();
+            for f in std::iter::once(&b.frame).chain(b.inferred.iter()) {
+                for c in &f.calls { to.insert(qualified(&sk.cell.name, c)); }
+                for e in &f.emits {
+                    for other in &all { if other.bones.iter().any(|x| &x.name == e) { to.insert(format!("{}.{}", other.cell.name, e)); } }
+                }
+            }
+        }
+    }
+    let reaches = |from: &str| -> BTreeSet<String> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut todo: Vec<String> = next.get(from).into_iter().flatten().cloned().collect();
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x.clone()) { continue; }
+            todo.extend(next.get(&x).into_iter().flatten().cloned());
+        }
+        seen
+    };
     // second paths: only where a signal says `entry`
     if skeletons.iter().any(|sk| sk.bones.iter().any(|b| b.frame.entry)) {
         // entity -> the signals that realize an action with a formal rule that takes it
@@ -172,7 +208,8 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
                     let ty = written(p);
                     if !entities.contains(ty.as_str()) { continue; }
                     let bound = b.frame.bindings.iter().any(|(_, args)| args.iter().any(|a| a == &p.name || a.starts_with(&format!("{} via ", p.name))));
-                    let through = b.frame.calls.iter().any(|c| guards(&ty).contains(&qualified(&sk.cell.name, c)));
+                    let reached = reaches(&format!("{}.{}", sk.cell.name, b.name));
+                    let through = guards(&ty).iter().any(|g| reached.contains(g));
                     if !bound && !through { params.push(format!("{}: {}", p.name, ty)); }
                 }
                 if !params.is_empty() {
@@ -197,7 +234,7 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
                 for sk in all.iter().filter(|sk| sk.cell.name == src_cell) {
                     for b in sk.bones.iter().filter(|b| b.frame.writes.contains(src_slot)) {
                         let who = format!("{}.{}", sk.cell.name, b.name);
-                        if who == holder || b.frame.calls.iter().any(|c| qualified(&sk.cell.name, c) == holder) { continue; }
+                        if who == holder || reaches(&who).contains(&holder) { continue; }
                         if !found.contains(&who) { found.push(who); }
                     }
                 }
@@ -231,12 +268,12 @@ pub fn issues(program: &Program, root: &Path) -> Vec<Issue> {
             }
             if n.second_paths.as_ref().is_some_and(|p| p.contains(&who)) {
                 out.push(Issue { kind: "fidelity", warning: true, span: b.decl_span,
-                    message: format!("`{}` is an `entry` that takes an entity the law guards ({}), and neither `realizes` an action of the law on it nor has a signal that does in its `calls`: a second path — whoever calls it reaches the entity without the rules that guard it. Realize the action, or call the guarded signal first", who,
+                    message: format!("`{}` is an `entry` that takes an entity the law guards ({}), and neither `realizes` an action of the law on it nor reaches a signal that does through its `calls` (and theirs): a second path — whoever calls it reaches the entity without the rules that guard it. Realize the action, or call the guarded signal first", who,
                         n.second_path_params.get(&who).map(|p| p.iter().map(|x| format!("`{}`", x)).collect::<Vec<_>>().join(", ")).unwrap_or_default()) });
             }
             if n.stale_held.as_ref().is_some_and(|p| p.contains(&who)) {
                 out.push(Issue { kind: "fidelity", warning: true, span: b.decl_span,
-                    message: format!("`{}` writes a source of a `held` slot and does not have its holder in its `calls`: the held slot goes stale — add the holder to its `calls` (the frame allows the call; the body must make it)", who) });
+                    message: format!("`{}` writes a source of a `held` slot and does not reach its holder — through its `calls`, theirs, or an event it emits that a signal of that name hears: the held slot goes stale. Add the holder to its `calls` (the frame allows the call; the body must make it)", who) });
             }
         }
         for section in &sk.cell.sections {
@@ -290,6 +327,8 @@ pub fn restrict(n: &NotJudged, sentence_rules: usize, signals: &BTreeSet<String>
         second_paths: n.second_paths.as_ref().map(of),
         stale_held: n.stale_held.as_ref().map(of),
         under_no_law: None,
+        // what is measured between modules is of the whole program: not said of one perimeter
+        modules: None, laws_chosen: n.laws_chosen,
         one_rule: n.one_rule.as_ref().map(of),
         second_path_params: n.second_path_params.iter().filter(|(w, _)| signals.contains(*w)).map(|(w, p)| (w.clone(), p.clone())).collect(),
     }
@@ -316,8 +355,20 @@ pub fn line(n: &NotJudged) -> String {
         count(n.writer_only.len(), "slot read only by its writers", "slots read only by their writers"))
         + &match &n.second_paths { Some(p) => format!(", {}", count(p.len(), "second path", "second paths")), None => ", second paths not computed (no signal says entry)".to_string() }
         + &match &n.stale_held { Some(p) => format!(", {}", count(p.len(), "held state that can go stale", "held states that can go stale")), None => ", held states not computed (no slot says held)".to_string() }
-        + &match &n.under_no_law { Some(p) => format!(", {}", count(p.len(), "signal under no law", "signals under no law")), None => String::new() }
+        + &match (&n.under_no_law, n.modules.as_ref().is_some_and(|m| m.chosen)) {
+            // RFC 0008: in a module, a signal that owes nothing is not "under no law"
+            (Some(p), true) => format!(", {}", count(p.len(), "signal with no debt", "signals with no debt")),
+            (Some(p), false) => format!(", {}", count(p.len(), "signal under no law", "signals under no law")),
+            (None, _) => String::new() }
         + &match &n.one_rule { Some(p) => format!(", {}", count(p.len(), "signal that realizes one rule, not a term", "signals that realize one rule, not a term")), None => String::new() }
+        + &match &n.modules {
+            Some(m) if m.chosen => format!(", {}, {}, {}, {}, {}, {}", count(m.modules, "module", "modules"),
+                count(m.links.len(), "link outside the law", "links outside the law"), count(m.reentrant.len(), "re-entrant flow", "re-entrant flows"),
+                count(m.fallible.len(), "fallible listener", "fallible listeners"), count(m.copies.len(), "copy between modules", "copies between modules"),
+                count(m.lower_support, "rule in a sentence whose support is a lower bound", "rules in sentences whose support is a lower bound")),
+            Some(m) if n.laws_chosen => format!(", {}, links between modules not judged (no skeleton says `of`)", count(m.modules, "module", "modules")),
+            Some(_) => ", 1 module (no law says `uses`)".to_string(),
+            None => String::new() }
 }
 
 pub fn json(n: &NotJudged) -> serde_json::Value {
@@ -332,5 +383,9 @@ pub fn json(n: &NotJudged) -> serde_json::Value {
         "held_states_that_can_go_stale": n.stale_held,
         "signals_under_no_law": n.under_no_law,
         "signals_realizing_one_rule": n.one_rule,
+        "modules": n.modules.as_ref().map(|m| serde_json::json!({
+            "count": if m.chosen || n.laws_chosen { m.modules } else { 1 }, "judged": m.chosen,
+            "links_outside_the_law": m.links, "reentrant_flows": m.reentrant, "fallible_listeners": m.fallible,
+            "copies_between_modules": m.copies, "rules_in_sentences_with_lower_bound_support": m.lower_support })),
     })
 }

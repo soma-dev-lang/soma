@@ -23,6 +23,9 @@ pub struct Manifest {
     /// The laws the program is under (RFC 0002): `[law] files = ["lois/sanctions.law"]`
     #[serde(default)]
     pub law: LawConfig,
+    /// The modules (RFC 0008): `[modules] rules = 50` — the reading budget of a law
+    #[serde(default, skip_serializing_if = "ModulesConfig::is_empty")]
+    pub modules: ModulesConfig,
     /// Compute configuration
     #[serde(default)]
     pub compute: ComputeConfig,
@@ -181,6 +184,22 @@ pub struct LawConfig {
     pub files: Vec<String>,
 }
 
+/// RFC 0008: what a reader of one law can hold. Past it, a warning — never an error.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModulesConfig {
+    /// rules per law (absent: 50)
+    #[serde(default)]
+    pub rules: Option<usize>,
+    /// estimated tokens of what `soma module` prints for one law (absent: not judged)
+    #[serde(default)]
+    pub reading_tokens: Option<usize>,
+}
+
+impl ModulesConfig {
+    fn is_empty(&self) -> bool { self.rules.is_none() && self.reading_tokens.is_none() }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)] // `seedz` left the node standalone while the
 // operator believed it had joined the cluster
@@ -306,7 +325,7 @@ pub struct PackageInfo {
 }
 
 /// The editions this toolchain compiles, oldest first.
-pub const EDITIONS: &[&str] = &["2026", "2027"];
+pub const EDITIONS: &[&str] = &["2026", "2027", "2028"];
 /// The edition of a program whose soma.toml names none.
 pub const DEFAULT_EDITION: &str = "2026";
 /// The edition `soma init` writes.
@@ -443,6 +462,7 @@ impl Manifest {
                 edition: Some(CURRENT_EDITION.to_string()),
             },
             law: LawConfig::default(),
+            modules: ModulesConfig::default(),
             dependencies: HashMap::new(),
             tools: HashMap::new(),
             peers: HashMap::new(),

@@ -1,17 +1,17 @@
 // The law of the shop's payments. Written by whoever owns the rules, before
 // the program: it names no cell, no signal, no line of code.
 law Payments
+// A module is a law. This one leans on the law of the orders: it may name
+// what that law exports (`Order`, `closed`), and nothing else of it.
+uses Orders
 
-entity Order "An order of the shop, named by its id."
 term   Refund "Money given back to the customer on an order."
 
 state captured(Order): Int  "What was taken on the order, in cents."
 state refunded(Order): Int  "What was given back on the order, in cents."
-state closed(Order):   Bool "The order is closed: nothing more happens on it."
 
 action Capture(o: Order, n: Int)  "Money taken on an order."
 action RefundOf(o: Order, n: Int) "Money given back on an order."
-action Closing(o: Order)          "The order is closed."
 
 // A rule with a formal reading: the refusal is derived, nobody writes it.
 rule "PAY-01" "Nothing is refunded on a closed order"

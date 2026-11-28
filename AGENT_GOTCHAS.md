@@ -505,3 +505,50 @@ flesh Desk {
 ```
 Name the source (three arguments), or list every edge into the target
 (`moves resolved -> closed, new -> closed`, or `moves * -> closed`).
+
+## 31. A module is a law: what `uses`, `export` and `of` refuse
+
+A project whose laws say `uses` (or one skeleton says `of`) has chosen the
+modules; the messages below are the real ones. One page: `soma docs modules`.
+
+```
+error[E0146]: lois/invoice.law: `Account` is declared by the law `Account` (lois/account.law) and again here, in other words — a symbol has one owner: keep the declaration in `Account`, write `export` before it there, and `uses Account` here
+error[E0147]: lois/invoice.law:3: `uses Ledger` names no law of the project — the laws are Account, Invoice
+error[E0148]: lois/a.law: the laws use each other in a circle: A → B → C → A — `uses` has no cycle: what two laws need of each other belongs to one of them, or to a third law that uses both
+error[E0149]: lois/invoice.law:7: the rule "I-1" names `closed`, a state the law `Account` does not export — write `export state closed…` in lois/account.law (a change of that law: its owner's)
+error[E0150]: lois/invoice.law:15: the rule "I-2" requires something of `Closing`, an action of the law `Account` — an action is guarded by its own law: move the rule to lois/account.law, which may read the states `Invoice` exports
+```
+These five are the LAW's, so their remedy is its owner's: report them, do
+not edit the `.law`. `uses` is not transitive — a law says `uses` for every
+law it names a symbol of.
+
+```
+error: `skeleton Payments` does not say which law it realizes, and other skeletons of the program do — a cell belongs to one module: write `skeleton Payments of <Law> { … }`   (E0151; `of` an unknown law: E0152)
+error: `maps committed` stands in `Payments`, a cell of the module `Payment`, and the state `committed` belongs to the law `Invoice` — a state is defined in a cell of the law that owns it   (E0153)
+error: `maps settled` in `Payments` reads through `Accounts.is_frozen`, a signal of the module `Account`, which the law `Payment` does not use   (E0154)
+error: `Payments.settle` is a signal of the module `Payment` and realizes `Commit`, a term of the law `Invoice` — a signal owes the rules of its own law   (E0155)
+error: the module `Account` calls the module `Invoice`, which the law `Account` does not use (1 link: `Accounts.note → Invoices.commit`) — a call goes to a module the law uses: remove the call, or have the owner of the law add `uses Invoice` to `Account` (what `Account` must tell a module above it, it says by an event)   (E0156)
+```
+```soma
+skeleton Accounts of Account {
+    memory { ice: Map<String, Bool> [persistent] }
+    face {
+        signal freeze(a: String) -> Bool
+            writes ice
+            emits account_frozen          // a module above hears it: no call upward
+            silent "the law names no action for a freeze"
+    }
+}
+skeleton Invoices of Invoice {            // law Invoice says `uses Account`
+    memory { held_back: Map<String, Bool> [persistent] }
+    face {
+        signal account_frozen(a: String) -> Bool
+            writes held_back
+            silent "a mark"
+    }
+}
+```
+Calls go down, events go up. A warning is not a refusal: `a re-entrant
+flow`, `hears … and reaches a signal the law or a contract guards`, `holds
+a copy of what another module owns` are MEASURES, counted on the last line
+of `soma check` — report the numbers, do not silence them.

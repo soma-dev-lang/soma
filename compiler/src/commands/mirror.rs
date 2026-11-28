@@ -99,11 +99,17 @@ pub fn mirror(path: &PathBuf) -> Mirror {
             let restated: Vec<&String> = rule_ids.iter().filter(|id| comment.match_indices(id.as_str()).any(|(i, _)| {
                 // `ID : sentence`, `ID — sentence`: the rule's text again, in other words
                 let after = comment[i + id.len()..].trim_start();
-                (after.starts_with(':') || after.starts_with('—') || after.starts_with("- ")) && after.chars().filter(|c| c.is_alphabetic()).count() > 12
+                if !((after.starts_with(':') || after.starts_with('—') || after.starts_with("- ")) && after.chars().filter(|c| c.is_alphabetic()).count() > 12) { return false; }
+                // …unless what follows says HOW: it names something of the program
+                // in backticks (a slot, a parameter, a signal). The form `ID : text`
+                // alone is a habit of writing, not a copy
+                let sentence = after.split(". ").next().unwrap_or(after);
+                let names_program = sentence.matches('`').count() >= 2;
+                !names_program
             })).collect();
             if !restated.is_empty() {
                 gaps.push(Gap { kind: "rule_restated", target: who.clone(), message: format!(
-                    "the comment of `{}` restates {} — the brief of the signal already carries the law's own words (its `law` and `owes` lines), and a copy can diverge. Say HOW this signal serves the rule (the parameter, the slot, the call), and name it by its id only",
+                    "the comment of `{}` restates {} — the brief of the signal already carries the law's own words (its `law` and `owes` lines), and a copy can diverge. Say HOW this signal serves the rule — name the parameter, the slot or the call in backticks (a sentence after the id that names one is not taken for a copy) — and name the rule by its id only",
                     who, restated.iter().map(|r| format!("\"{}\"", r)).collect::<Vec<_>>().join(", ")) });
             }
             if comment.is_empty() {

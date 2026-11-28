@@ -1,4 +1,5 @@
-// A shop's payments, under the law in lois/payments.law.
+// A shop's payments, under two laws: lois/orders.law, and lois/payments.law
+// which uses it. A module is a law: each skeleton says `of` which one it is.
 // This file is the SKELETON: what is stored, the lifecycle, and for each
 // signal who calls it (`entry`: from outside; `internal`: only signals of
 // the program) and what its body may touch. The bodies are in lib/shop.cell.
@@ -10,22 +11,36 @@ cell type Cents = Int where value >= 0         // an amount: never negative
 // What the journal keeps of one refund.
 cell type Entry { variants { Entry { amount: Cents, reason: String } } }
 
-skeleton Shop {
+// The module of the orders: the bottom one. It calls nobody.
+skeleton Desk of Orders {
+    state order {
+        initial: open
+        open -> closed
+    }
+
+    maps closed(o) = get_status(o) == "closed"
+
+    face {
+        // Closes order `o`: nothing more happens on it.
+        signal close(o: Order) -> String
+            entry
+            moves open -> closed
+            realizes Closing(o)
+    }
+}
+
+// The module of the payments. Its law uses Orders: the guard of PAY-01 reads
+// `closed`, a state the module below defines.
+skeleton Shop of Payments {
     memory {
         taken:   Map<Order, Cents> [persistent]   // order -> captured so far
         back:    Map<Order, Cents> [persistent]   // order -> refunded so far
         journal: Map<Order, Entry> [persistent]   // order -> its last refund
     }
 
-    state order {
-        initial: open
-        open -> closed
-    }
-
     // The correspondence: where each state of the law lives in the program.
     maps captured(o) = taken.get(o) ?? 0
     maps refunded(o) = back.get(o) ?? 0
-    maps closed(o)   = get_status(o) == "closed"
 
     face {
         // Takes `n` cents on order `o`. Returns what is captured so far.
@@ -43,12 +58,6 @@ skeleton Shop {
             calls refundable
             realizes RefundOf(o, n), Refund
 
-        // Closes order `o`: nothing more happens on it.
-        signal close(o: Order) -> String
-            entry
-            moves open -> closed
-            realizes Closing(o)
-
         // What is left to refund on order `o`.
         signal refundable(o: Order) -> Cents
             internal "the caller holds the order: `refund` asks before it gives back"
@@ -60,8 +69,15 @@ skeleton Shop {
 cell test ClosedOrder under "PAY-01" {
     rules {
         assert Shop.capture("o1", 500) == 500
-        assert Shop.close("o1") == "closed"
+        assert Desk.close("o1") == "closed"
         assert_fails Shop.refund("o1", 100, "late") matching "PAY-01"
+    }
+}
+
+cell test ClosedOnce under "ORD-01" {
+    rules {
+        assert Desk.close("o5") == "closed"
+        assert_fails Desk.close("o5") matching "ORD-01"
     }
 }
 

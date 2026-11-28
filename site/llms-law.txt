@@ -387,6 +387,28 @@ open, `soma next` does not hand out the rules and the holes that wait for
 it; when all that is left waits, it answers `question` and exits 3 — stop,
 and report the question.
 
+## Several laws: a module is a law
+
+A law says which laws it leans on and what it lets them name:
+
+```
+law Invoice
+uses Account                                  // one line per law used
+
+export entity Invoice "An invoice of an account."
+state  draft(Invoice): Bool "…"               // not exported: this law's alone
+```
+
+A symbol is declared once; a law names, of another, only what a law it
+uses DIRECTLY exports; `uses` has no cycle; an action is never exported,
+and a rule is never about the action of another law (E0146–E0150). A
+second declaration of a symbol is a warning in editions 2026 and 2027.
+`soma law . --modules` judges the laws alone — it reads no skeleton — and
+`soma law app.cell "ID"` gives the SUPPORT of a rule: the laws it touches.
+A rule that touches several lives in a law that uses the others. The rest
+— `skeleton X of Law`, what a cell may call and hear, what holds of the
+whole — is one page: `soma docs modules`.
+
 ## When the law is silent or wrong
 
 Do not add a rule in the code, and do not `exempt` a signal to make the

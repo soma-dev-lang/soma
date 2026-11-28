@@ -14,6 +14,7 @@ const SKELETON_GUIDE: &str = include_str!("../../../site/llms-skeleton.txt");
 const METHOD: &str = include_str!("../../../site/llms-method.txt");
 const MANIFESTO: &str = include_str!("../../../docs/site/manifesto.md");
 const LAW_GUIDE: &str = include_str!("../../../site/llms-law.txt");
+const MODULES_GUIDE: &str = include_str!("../../../site/llms-modules.txt");
 const FLESH_CARD: &str = include_str!("../../../site/llms-flesh.txt");
 const LAW_BRIEF: &str = include_str!("../../../site/llms-law-brief.txt");
 const SKELETON_BRIEF: &str = include_str!("../../../site/llms-skeleton-brief.txt");
@@ -35,6 +36,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("method", "how a program is built with an agent: law, skeleton, flesh; the order of work; what each step establishes"),
     ("skeleton", "large programs: skeleton / flesh, frames, holes, the brief, skeleton.lock"),
     ("law", "business rules outside the code: the .law file, realizes / under / exempt, soma law"),
+    ("modules", "a program under several laws: a module is a law — `uses`, `export`, `of`, what composes and what does not"),
     ("flesh", "writing ONE body from its brief: the syntax a handler needs, on one page"),
     ("law --brief", "read BEFORE writing a law: what a good one contains, on one screen"),
     ("skeleton --brief", "read BEFORE writing a skeleton: what a good one contains, on one screen"),
@@ -61,6 +63,7 @@ pub fn cmd_docs(topic: &str) {
         "method" => print!("{}", METHOD),
         "skeleton" | "frames" => print!("{}", SKELETON_GUIDE),
         "law" | "rules" => print!("{}", LAW_GUIDE),
+        "modules" | "module" => print!("{}", MODULES_GUIDE),
         "flesh" | "body" | "flesh-brief" => print!("{}", FLESH_CARD),
         "law-brief" => print!("{}", LAW_BRIEF),
         "skeleton-brief" => print!("{}", SKELETON_BRIEF),

@@ -24,6 +24,10 @@ use crate::ast::*;
 /// handled by what the code does, not by a refusal.
 pub const LAW_HANDLED: &str = "LawHandled";
 
+/// The end of a message that is a warning in editions 2026 and 2027 and an
+/// error in edition 2028 (RFC 0008): `soma check` reads it to decide.
+pub const NEXT_EDITION: &str = " (a warning today; an error in edition 2028)";
+
 #[derive(Debug, Clone)]
 pub struct Term {
     pub name: String,
@@ -104,6 +108,10 @@ pub struct Law {
     pub entities: Vec<Term>,
     pub states: Vec<StateDecl>,
     pub actions: Vec<ActionDecl>,
+    /// RFC 0008. `uses Account`: the laws this one leans on — (name, line)
+    pub uses: Vec<(String, usize)>,
+    /// `export entity …`, `export state …`, `export term …`: what other laws may name
+    pub exported: BTreeSet<String>,
 }
 
 /// The laws a program is under, as read from disk.
@@ -121,6 +129,11 @@ pub struct Loaded {
     pub decisions: Vec<Decision>,
     /// (its path as soma.toml would write it, its text), when it exists
     pub decisions_file: Option<(String, String)>,
+    /// RFC 0008: a law says `uses` or `export` — the project has chosen the modules
+    pub modules: bool,
+    /// what the laws say that is no error: a law used for nothing, a law past
+    /// the reading budget, a symbol declared twice in an edition that allows it
+    pub warnings: Vec<String>,
 }
 
 /// An answer of the owner of the law: "it is meant".
@@ -472,7 +485,15 @@ pub fn parse(file: &str, text: &str) -> (Law, Vec<String>) {
 
 /// `parse`, with what the formal part gets wrong: (kind, message).
 pub fn parse_all(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, String)>) {
-    let mut law = Law { name: String::new(), file: file.to_string(), terms: Vec::new(), rules: Vec::new(), entities: Vec::new(), states: Vec::new(), actions: Vec::new() };
+    let (law, errors, mut formal) = parse_text(file, text);
+    formal.extend(check_formal(&law, file));
+    (law, errors, formal)
+}
+
+/// One law as written; its formal part is judged by the caller, who knows
+/// what the laws it uses let it see (RFC 0008).
+fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, String)>) {
+    let mut law = Law { name: String::new(), file: file.to_string(), terms: Vec::new(), rules: Vec::new(), entities: Vec::new(), states: Vec::new(), actions: Vec::new(), uses: Vec::new(), exported: BTreeSet::new() };
     let mut errors = Vec::new();
     let mut formal: Vec<(&'static str, String)> = Vec::new();
     // the declaration a definition on the next line belongs to
@@ -481,6 +502,22 @@ pub fn parse_all(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str
     let mut last = Last::None;
     for (n, line) in text.lines().enumerate() {
         let at = |m: String| format!("{}:{}: {}", file, n + 1, m);
+        // RFC 0008: `export` before `entity`, `state` or `term` — other laws may name it
+        let (line, export) = match line.trim_start().strip_prefix("export").filter(|r| r.starts_with(char::is_whitespace)) {
+            Some(rest) => {
+                let word = rest.split_whitespace().next().unwrap_or("");
+                if !["entity", "state", "term"].contains(&word) {
+                    errors.push(at(format!("`export` stands before `entity`, `state` or `term`{} — what a law lets other laws name is a thing, a fact or a word", match word { "action" => ": an action is realized by its own module, and no other law names it", "rule" => ": a rule belongs to its law", _ => "" })));
+                    continue;
+                }
+                (rest, true)
+            }
+            None => (line, false),
+        };
+        if export {
+            let name = line.split_whitespace().nth(1).unwrap_or("").split('(').next().unwrap_or("").to_string();
+            if !name.is_empty() { law.exported.insert(name); }
+        }
         let first = line.split_whitespace().next().unwrap_or("");
         if ["entity", "state", "action", "requires", "always"].contains(&first) || (line.trim_start().starts_with('"') && last != Last::None) {
             let ft = match formal_tokens(line) { Ok(t) => t, Err(m) => { errors.push(at(m)); continue; } };
@@ -589,6 +626,12 @@ pub fn parse_all(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str
                 (Some(_), false) => errors.push(at("a file holds one law: a second `law` line".to_string())),
                 (None, _) => errors.push(at("`law` is followed by its name: `law Sanctions`".to_string())),
             },
+            "uses" => match names.first() {
+                Some(name) if strs.is_empty() && names.len() == 1 => {
+                    if !law.uses.iter().any(|(u, _)| u == *name) { law.uses.push(((*name).clone(), n + 1)); }
+                }
+                _ => errors.push(at("`uses` is followed by the name of one law of the project: `uses Account` (one line per law used)".to_string())),
+            },
             "term" => match (names.first(), strs.first()) {
                 (Some(name), Some(def)) if !def.trim().is_empty() => {
                     if law.terms.iter().any(|t| &t.name == *name) { errors.push(at(format!("the term `{}` is declared twice", name))); }
@@ -616,13 +659,12 @@ pub fn parse_all(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str
                     _ => errors.push(at(format!("`{}` is followed by a string: `{} \"…\"`", head, head))),
                 }
             }
-            other => errors.push(at(format!("`{}` is not a word of a law — a law has `law`, `term`, `entity`, `state`, `action`, `rule`, and under a rule `about`, `source`, `owner`, `requires`; it names no cell, no handler and no test", other))),
+            other => errors.push(at(format!("`{}` is not a word of a law — a law has `law`, `uses`, `term`, `entity`, `state`, `action`, `rule` (`export` before the first three), and under a rule `about`, `source`, `owner`, `requires`; it names no cell, no handler and no test", other))),
         }
     }
     if law.name.is_empty() { errors.push(format!("{}: the file does not name its law: start it with `law Name`", file)); }
     let name = law.name.clone();
     for r in law.rules.iter_mut() { r.law = name.clone(); }
-    formal.extend(check_formal(&law, file));
     (law, errors, formal)
 }
 
@@ -633,7 +675,7 @@ pub fn load(manifest: Option<&crate::pkg::manifest::Manifest>, root: &Path) -> L
     for file in &m.law.files {
         match std::fs::read_to_string(root.join(file)) {
             Ok(text) => {
-                let (law, errors, formal) = parse_all(file, &text);
+                let (law, errors, formal) = parse_text(file, &text);
                 out.errors.extend(errors);
                 out.formal_errors.extend(formal);
                 out.laws.push(law);
@@ -641,6 +683,23 @@ pub fn load(manifest: Option<&crate::pkg::manifest::Manifest>, root: &Path) -> L
             }
             Err(e) => out.errors.push(format!("{}: the law soma.toml names cannot be read ({})", file, e)),
         }
+    }
+    // RFC 0008: what each law owns, uses and may see — then its formal part,
+    // read with what the laws it uses export
+    out.modules = out.laws.iter().any(|l| !l.uses.is_empty() || !l.exported.is_empty());
+    let (errors, warnings) = modules(&out.laws, out.modules, crate::pkg::manifest::Manifest::edition_of(Some(m)).as_str() >= "2028", m.modules.rules.unwrap_or(50));
+    out.formal_errors.extend(errors);
+    out.warnings.extend(warnings);
+    for law in &out.laws {
+        if !out.modules { out.formal_errors.extend(check_formal(law, &law.file)); continue; }
+        // every symbol of the other laws is in sight here: what is not visible is said by `modules`
+        let mut seen = law.clone();
+        for other in out.laws.iter().filter(|o| o.file != law.file) {
+            seen.entities.extend(other.entities.iter().filter(|e| !law.entities.iter().any(|x| x.name == e.name)).cloned());
+            seen.states.extend(other.states.iter().filter(|e| !law.states.iter().any(|x| x.name == e.name)).cloned());
+            seen.actions.extend(other.actions.iter().filter(|e| !law.actions.iter().any(|x| x.name == e.name)).cloned());
+        }
+        out.formal_errors.extend(check_formal(&seen, &law.file));
     }
     // the decisions of the owner (RFC 0006): held by law.lock like a law
     if let Some(rel) = decisions_path(Some(m)) {
@@ -676,6 +735,176 @@ pub fn load(manifest: Option<&crate::pkg::manifest::Manifest>, root: &Path) -> L
     }
     out
 }
+
+/// What a law declares: (name, kind, how it is written — two declarations
+/// are the same when this is).
+fn symbols(law: &Law) -> Vec<(String, &'static str, String)> {
+    let mut out: Vec<(String, &'static str, String)> = Vec::new();
+    for t in &law.entities { out.push((t.name.clone(), "entity", t.definition.clone())); }
+    for t in &law.terms { out.push((t.name.clone(), "term", t.definition.clone())); }
+    for s in &law.states { out.push((s.name.clone(), "state", format!("({}): {} {}", s.entity, s.ty, s.definition))); }
+    for a in &law.actions { out.push((a.name.clone(), "action", format!("({}) {}", a.params.iter().map(|(p, t)| format!("{}: {}", p, t)).collect::<Vec<_>>().join(", "), a.definition))); }
+    out
+}
+
+/// The law that owns a symbol: the first to declare it, in the order of soma.toml.
+pub fn owner_of<'a>(laws: &'a [Law], name: &str) -> Option<(&'a Law, &'static str)> {
+    laws.iter().find_map(|l| symbols(l).into_iter().find(|(n, _, _)| n == name).map(|(_, k, _)| (l, k)))
+}
+
+/// The symbols of other laws a law names, and where: (name, where it is named).
+fn names_of(law: &Law) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for s in &law.states { out.push((s.entity.clone(), format!("{}:{}: the state `{}`", law.file, s.line, s.name))); }
+    for a in &law.actions {
+        for (p, t) in &a.params { if !["Int", "String", "Bool"].contains(&t.as_str()) { out.push((t.clone(), format!("{}:{}: the parameter `{}` of the action `{}`", law.file, a.line, p, a.name))); } }
+    }
+    for r in &law.rules {
+        for t in &r.about { out.push((t.clone(), format!("{}: the rule \"{}\" (`about`)", law.file, r.id))); }
+        for f in r.requires.iter().chain(r.always.iter()) {
+            let mut st = Vec::new();
+            cond_states(&f.cond, &mut st);
+            for x in st { out.push((x, format!("{}:{}: the rule \"{}\"", law.file, f.line, r.id))); }
+        }
+    }
+    out
+}
+
+/// The support of a rule (RFC 0008): the laws that own the symbols it names,
+/// with its own — and whether that is only a lower bound: a rule in a
+/// sentence that names no symbol of another law may still lean on one.
+pub fn support(laws: &[Law], rule: &Rule) -> (Vec<String>, bool) {
+    let mut out: Vec<String> = vec![rule.law.clone()];
+    let mut names: Vec<String> = rule.about.clone();
+    for f in rule.requires.iter().chain(rule.always.iter()) {
+        cond_states(&f.cond, &mut names);
+        if !f.action.is_empty() { names.push(f.action.clone()); }
+    }
+    for n in names {
+        if let Some((l, _)) = owner_of(laws, &n) { if !out.contains(&l.name) { out.push(l.name.clone()); } }
+    }
+    let lower = rule.requires.is_none() && rule.always.is_none() && out.len() == 1;
+    (out, lower)
+}
+
+/// The laws under a law, through `uses`, to the end (itself excluded).
+pub fn below(laws: &[Law], name: &str) -> BTreeSet<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo: Vec<String> = laws.iter().filter(|l| l.name == name).flat_map(|l| l.uses.iter().map(|(u, _)| u.clone())).collect();
+    while let Some(x) = todo.pop() {
+        if x == name || !seen.insert(x.clone()) { continue; }
+        todo.extend(laws.iter().filter(|l| l.name == x).flat_map(|l| l.uses.iter().map(|(u, _)| u.clone())));
+    }
+    seen
+}
+
+/// An order of the laws: each after the laws it uses (a law of a cycle where it falls).
+pub fn order(laws: &[Law]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    while out.len() < laws.len() {
+        let before = out.len();
+        for l in laws {
+            if out.contains(&l.name) { continue; }
+            if l.uses.iter().all(|(u, _)| out.contains(u) || !laws.iter().any(|x| &x.name == u) || u == &l.name) { out.push(l.name.clone()); }
+        }
+        if out.len() == before { if let Some(l) = laws.iter().find(|l| !out.contains(&l.name)) { out.push(l.name.clone()); } }
+    }
+    out
+}
+
+/// RFC 0008 — the checks on the laws alone: no skeleton is read. `chosen`:
+/// a law says `uses` or `export`; `strict`: edition 2028. (errors, warnings)
+fn modules(laws: &[Law], chosen: bool, strict: bool, budget: usize) -> (Vec<(&'static str, String)>, Vec<String>) {
+    let mut errors: Vec<(&'static str, String)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    // one symbol, one owner
+    let mut first: BTreeMap<String, (&Law, &'static str, String)> = BTreeMap::new();
+    for law in laws {
+        for (name, kind, written) in symbols(law) {
+            let Some((other, k, w)) = first.get(&name) else { first.insert(name, (law, kind, written)); continue };
+            let same = *k == kind && *w == written;
+            let said = format!("{}: `{}` is declared by the law `{}` ({}) and again here{} — a symbol has one owner: keep the declaration in `{}`, write `export` before it there, and `uses {}` here",
+                law.file, name, other.name, other.file, if same { "" } else if *k != kind { ", as another kind of thing" } else { ", in other words" }, other.name, other.name);
+            if chosen || strict { errors.push(("law_owned_twice", said)); }
+            else { warnings.push(format!("{}{}", said, NEXT_EDITION)); }
+        }
+    }
+    // `uses`: a law of the project, not itself, no cycle
+    for law in laws {
+        for (u, line) in &law.uses {
+            if u == &law.name { errors.push(("law_uses_unknown", format!("{}:{}: the law `{}` uses itself", law.file, line, u))); }
+            else if !laws.iter().any(|l| &l.name == u) {
+                errors.push(("law_uses_unknown", format!("{}:{}: `uses {}` names no law of the project — the laws are {} (a law is named by its `law Name` line, and listed in `[law] files` of soma.toml)", law.file, line, u, laws.iter().map(|l| l.name.clone()).collect::<Vec<_>>().join(", "))));
+            }
+        }
+    }
+    let mut in_cycle: BTreeSet<String> = BTreeSet::new();
+    for law in laws {
+        if in_cycle.contains(&law.name) { continue; }
+        // a path from this law back to itself
+        fn back(laws: &[Law], at: &str, goal: &str, path: &mut Vec<String>, seen: &mut BTreeSet<String>) -> bool {
+            for (u, _) in laws.iter().filter(|l| l.name == at).flat_map(|l| l.uses.iter()) {
+                if u == at { continue; }
+                if u == goal { return true; }
+                if !seen.insert(u.clone()) { continue; }
+                path.push(u.clone());
+                if back(laws, u, goal, path, seen) { return true; }
+                path.pop();
+            }
+            false
+        }
+        let mut path = vec![law.name.clone()];
+        if back(laws, &law.name, &law.name, &mut path, &mut BTreeSet::new()) {
+            for p in &path { in_cycle.insert(p.clone()); }
+            path.push(law.name.clone());
+            errors.push(("law_uses_cycle", format!("{}: the laws use each other in a circle: {} — `uses` has no cycle: what two laws need of each other belongs to one of them, or to a third law that uses both", law.file, path.join(" → "))));
+        }
+    }
+    if chosen {
+        for law in laws {
+            let own: BTreeSet<String> = symbols(law).into_iter().map(|(n, _, _)| n).collect();
+            let mut named: BTreeSet<String> = BTreeSet::new();
+            let mut said: BTreeSet<String> = BTreeSet::new();
+            for (name, at) in names_of(law) {
+                if own.contains(&name) { continue; }
+                let Some((other, kind)) = owner_of(laws, &name) else { continue };
+                named.insert(other.name.clone());
+                if kind == "action" {
+                    let m = format!("{} names `{}`, an action of the law `{}` — an action belongs to its own law, and no other law speaks of it: move the rule to {}, or name a state or a term `{}` exports", at, name, other.name, other.file, other.name);
+                    if said.insert(m.clone()) { errors.push(("law_foreign_action", m)); }
+                    continue;
+                }
+                let m = if !law.uses.iter().any(|(u, _)| u == &other.name) {
+                    format!("{} names `{}`, {} of the law `{}`, which the law `{}` does not use — add `uses {}` under `law {}` (a change of the law: its owner's), or do not name it", at, name, article(kind), other.name, law.name, other.name, law.name)
+                } else if !other.exported.contains(&name) {
+                    format!("{} names `{}`, {} the law `{}` does not export — write `export {} {}…` in {} (a change of that law: its owner's)", at, name, article(kind), other.name, kind, name, other.file)
+                } else { continue };
+                if said.insert(m.clone()) { errors.push(("law_not_visible", m)); }
+            }
+            for r in &law.rules {
+                let Some(f) = &r.requires else { continue };
+                if own.contains(&f.action) { continue; }
+                if let Some((other, "action")) = owner_of(laws, &f.action) {
+                    named.insert(other.name.clone());
+                    errors.push(("law_foreign_action", format!("{}:{}: the rule \"{}\" requires something of `{}`, an action of the law `{}` — an action is guarded by its own law: move the rule to {}, which may read the states `{}` exports", law.file, f.line, r.id, f.action, other.name, other.file, law.name)));
+                }
+            }
+            for (u, line) in &law.uses {
+                if !named.contains(u) && laws.iter().any(|l| &l.name == u) {
+                    warnings.push(format!("{}:{}: the law `{}` uses `{}` and names none of its symbols — kept if a sentence of a rule leans on it; a law used for nothing widens what its reader has to read", law.file, line, law.name, u));
+                }
+            }
+        }
+    }
+    for law in laws {
+        if law.rules.len() > budget {
+            warnings.push(format!("{}: the law `{}` has {} rules, past the reading budget of {} (`[modules] rules` in soma.toml) — a law one reader cannot hold is split by its owner into laws that use each other", law.file, law.name, law.rules.len(), budget));
+        }
+    }
+    (errors, warnings)
+}
+
+fn article(kind: &str) -> String { format!("{} {}", if kind.starts_with(['a', 'e']) { "an" } else { "a" }, kind) }
 
 /// The tests of the project that say which rules they show at work: every
 /// `cell test Name under "ID", …` in a `.cell` file beside soma.toml (and
@@ -878,6 +1107,8 @@ struct CellView<'a> {
     maps: Vec<&'a Spanned<MapsDecl>>,
     slots: Vec<String>,
     skeleton: bool,
+    /// RFC 0008: the law the cell realizes
+    of: Option<String>,
     signals: Vec<(&'a SignalDecl, Span)>,
     /// the signals with no body yet
     holes: BTreeSet<String>,
@@ -1165,10 +1396,11 @@ fn views<'a>(cells: &'a [Spanned<CellDef>], out: &mut Vec<CellView<'a>>, tests: 
         // a skeleton and its flesh are two definitions of one cell
         let at = match out.iter().position(|v| v.name == cell.node.name) {
             Some(i) => i,
-            None => { out.push(CellView { name: cell.node.name.clone(), span: cell.span, maps: Vec::new(), slots: Vec::new(), skeleton: false, signals: Vec::new(), holes: BTreeSet::new(), bodies: BTreeMap::new() }); out.len() - 1 }
+            None => { out.push(CellView { name: cell.node.name.clone(), span: cell.span, maps: Vec::new(), slots: Vec::new(), skeleton: false, of: None, signals: Vec::new(), holes: BTreeSet::new(), bodies: BTreeMap::new() }); out.len() - 1 }
         };
         out[at].maps.extend(cell.node.maps.iter());
         out[at].skeleton |= cell.node.skeleton;
+        if cell.node.of.is_some() { out[at].of = cell.node.of.clone(); }
         for section in &cell.node.sections {
             match &section.node {
                 Section::Face(face) => for d in &face.declarations {
@@ -1246,6 +1478,20 @@ fn reads_through(expr: &Spanned<Expr>, cell: &str, cells: &[CellView]) -> Vec<(S
         if !view.signals.iter().any(|(s, _)| s.name == name) { continue; }
         let who = format!("{}.{}", owner, name);
         if !out.iter().any(|(w, _)| w == &who) { out.push((who, !view.holes.contains(name))); }
+    }
+    out
+}
+
+/// Each `maps` of the program and the signals it reads through: (cell, state, where, [`Cell.signal`]).
+pub fn maps_reading(program: &Program) -> Vec<(String, String, Span, Vec<String>)> {
+    let mut cells: Vec<CellView> = Vec::new();
+    let mut tests = Vec::new();
+    views(&program.cells, &mut cells, &mut tests);
+    let mut out = Vec::new();
+    for view in &cells {
+        for m in &view.maps {
+            out.push((view.name.clone(), m.node.state.clone(), m.span, reads_through(&m.node.expr, &view.name, &cells).into_iter().map(|(w, _)| w).collect()));
+        }
     }
     out
 }
@@ -1480,6 +1726,45 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
             }
         }
     }
+    // RFC 0008: …and through the queries those call, to the end, in any cell.
+    // What the closure did not reach before is kept apart: it is said as a
+    // warning until edition 2028. cell -> slot -> (state, the queries read through)
+    let mut through: BTreeMap<String, BTreeMap<String, Vec<(String, Vec<String>)>>> = BTreeMap::new();
+    for view in &cells {
+        for m in &view.maps {
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut todo: Vec<(String, Vec<String>)> = reads_through(&m.node.expr, &view.name, &cells).into_iter().rev().map(|(w, _)| (w.clone(), vec![w])).collect();
+            while let Some((who, path)) = todo.pop() {
+                if !seen.insert(who.clone()) { continue; }
+                let Some((cell, name)) = who.split_once('.') else { continue };
+                let Some(frame) = cells.iter().find(|v| v.name == cell).and_then(|v| v.signals.iter().find(|(sg, _)| sg.name == name)).and_then(|(sg, _)| sg.frame.as_ref()) else { continue };
+                for r in &frame.reads {
+                    if under_law.get(cell).and_then(|u| u.get(r)).is_some_and(|st| st.contains(&m.node.state)) { continue; }
+                    let list = through.entry(cell.to_string()).or_default().entry(r.clone()).or_default();
+                    if !list.iter().any(|(st, _)| st == &m.node.state) { list.push((m.node.state.clone(), path.clone())); }
+                }
+                for c in &frame.calls {
+                    let target = if c.contains('.') { c.clone() } else { format!("{}.{}", cell, c) };
+                    let Some((tc, tn)) = target.split_once('.') else { continue };
+                    if !cells.iter().any(|v| v.name == tc && v.signals.iter().any(|(sg, _)| sg.name == tn)) { continue; }
+                    let mut p = path.clone(); p.push(target.clone());
+                    todo.push((target, p));
+                }
+            }
+        }
+    }
+    for view in &cells {
+        let Some(reached) = through.get(&view.name) else { continue };
+        for (sig, span) in &view.signals {
+            let Some(frame) = &sig.frame else { continue };
+            if !frame.bindings.is_empty() || frame.silent.is_some() { continue; }
+            let touched: Vec<String> = frame.writes.iter().filter_map(|w| reached.get(w).map(|l| l.iter().map(|(st, path)| format!("writes `{}`, which `maps {}` reads through {}", w, st, path.iter().map(|q| format!("`{}`", q)).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join(" and "))).collect();
+            if touched.is_empty() { continue; }
+            report.issues.push(Issue { kind: "law_unbound_effect", warning: true, span: *span,
+                message: format!("`{}.{}` {}: it changes a state of the law and does not say which action of the law it is — write `realizes <Action>(…)` on the signal, or `silent \"<why no state of the law changes>\"` if it is none{}",
+                    view.name, sig.name, touched.join(" and "), NEXT_EDITION) });
+        }
+    }
     // for the owner of the law: a state that only `silent` signals change is
     // changed by acts the law does not name
     {
@@ -1682,6 +1967,9 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
         for r in &report.realizations {
             let by_rule = r.terms.contains(&format!("\"{}\"", rule.id));
             if !by_rule && !r.terms.iter().any(|t| rule.about.contains(t)) { continue; }
+            // RFC 0008: a signal owes the rules of its own law. A rule of
+            // another law about a term this signal realizes is owed there.
+            if !by_rule && cells.iter().find(|v| v.name == r.cell).and_then(|v| v.of.as_ref()).is_some_and(|m| m != &rule.law) { continue; }
             let who = format!("{}.{}", r.cell, r.signal);
             if formal.is_none() && rule.always.is_some() { continue; }   // served by its monitor
             if let Some(f) = formal {
@@ -1787,6 +2075,11 @@ fn rule_block(s: &RuleStatus, laws: &[Law], realizations: &[Realization], full: 
     if let Some(f) = &s.rule.requires { out.push_str(&format!("             formal   requires {}({}): {}\n", f.action, f.params.join(", "), f.text)); }
     if let Some(f) = &s.rule.always { out.push_str(&format!("             formal   always {}\n", f.text)); }
     else { out.push_str("             monitor  none: the rule says nothing that always holds (`always p: …`) — `soma refute` cannot judge it\n"); }
+    // RFC 0008: the laws the rule touches
+    if full && laws.len() > 1 {
+        let (sup, lower) = support(laws, &s.rule);
+        out.push_str(&format!("             support  {}{}\n", sup.join(", "), if lower { "   (a lower bound: a sentence that names no symbol of another law may still lean on one)" } else { "" }));
+    }
     if full {
         for t in &s.rule.about {
             if let Some(term) = laws.iter().flat_map(|l| l.terms.iter().chain(l.entities.iter())).find(|x| &x.name == t) {

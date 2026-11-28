@@ -76,6 +76,7 @@ pub fn cmd_law(path: &PathBuf, rule: Option<&str>, todo: bool, lock: bool, json:
             }
         }
         for e in &loaded.errors { println!("error: {}", e); }
+        for w in &loaded.warnings { println!("warning: {}", w); }
         print!("{}", law::render(&loaded, &report, &locked, rule));
     }
     let failing = !loaded.errors.is_empty() || matches!(locked, Ok(Some(_))) || report.issues.iter().any(|i| !i.warning) || !report.owed.is_empty() || !law::evidence_lines(&report).is_empty();
@@ -117,6 +118,8 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
     let key = {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
+        // (what was kept by a version that read a `note` as a failure is not read back)
+        h.update(b"law-tests/2");
         h.update(program_print.as_bytes());
         for f in &files { if let Ok(t) = std::fs::read_to_string(f) { h.update(f.display().to_string().as_bytes()); h.update(t.as_bytes()); } }
         h.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>()
@@ -142,11 +145,14 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
         };
         for t in here {
             let mine: Vec<&serde_json::Value> = answer["results"].as_array().into_iter().flatten().filter(|r| r["cell"] == t.as_str()).collect();
-            let verdict = if mine.is_empty() { "not run" } else if mine.iter().all(|r| r["status"] == "pass") { "passes" } else { "fails" };
+            // (a `note` — a mock no call used after an `assert_fails` — is not an assertion:
+            // counting it as one made `soma law` say FAILS of tests `soma test` passes)
+            let asserted: Vec<&&serde_json::Value> = mine.iter().filter(|r| r["status"] == "pass" || r["status"] == "fail").collect();
+            let verdict = if asserted.is_empty() { "not run" } else if asserted.iter().all(|r| r["status"] == "pass") { "passes" } else { "fails" };
             // a test that fails anywhere fails
             let slot = results.entry(t.clone()).or_insert(verdict);
             if verdict == "fails" { *slot = "fails"; }
-            for r in mine.iter().filter(|r| r["status"] != "pass") {
+            for r in mine.iter().filter(|r| r["status"] == "fail") {
                 // (the message quotes the refusal: quotes may be escaped once or twice)
                 let text = r.to_string().replace('\\', "");
                 if !text.contains("refused by the law") { continue; }

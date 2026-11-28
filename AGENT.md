@@ -39,6 +39,7 @@ soma skeleton app.cell Orders.place     # the brief for ONE signal: all its body
 soma fill     app.cell Orders.place     # write that body (on stdin); it is checked
 soma docs flesh                         # the syntax a body needs, on one page
 soma docs skeleton --brief              # read BEFORE writing a skeleton (`law --brief`: a law)
+soma module app.cell Invoice            # several laws: all there is to read for ONE module (`soma docs modules`)
 soma doctor --program app.cell          # what a skeleton does not state: run before calling it done
 ```
 

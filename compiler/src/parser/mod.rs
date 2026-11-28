@@ -644,7 +644,7 @@ impl Parser {
         let end = self.peek_span();
         self.expect(Token::RBrace)?;
         Ok(Spanned::new(
-            CellDef { law_guards: vec![], maps: vec![], under: vec![], kind: CellKind::Flesh, name, type_params: vec![], sections, agent_model: None, agent_skill: None, skeleton: false, nominal: None, nominal_where: None },
+            CellDef { of: None, law_guards: vec![], maps: vec![], under: vec![], kind: CellKind::Flesh, name, type_params: vec![], sections, agent_model: None, agent_skill: None, skeleton: false, nominal: None, nominal_where: None },
             start.merge(end),
         ))
     }
@@ -974,6 +974,23 @@ impl Parser {
             }
         };
 
+        // `skeleton Invoices of Invoice { … }` (RFC 0008): the law this cell realizes
+        let mut of: Option<String> = None;
+        if self.at_word("of") {
+            let at = self.peek_span();
+            if !skeleton {
+                return Err(ParseError::FixIt {
+                    message: format!("`of` says which law a SKELETON realizes (`skeleton {name} of Law {{ … }}`): the module of a cell is part of its structure — `soma skeleton <file> --split` turns `{name}` into a skeleton and its flesh"),
+                    span: at,
+                });
+            }
+            self.advance();
+            match self.peek().clone() {
+                Token::Ident(l) | Token::TypeIdent(l) => { self.advance(); of = Some(l); }
+                other => return Err(ParseError::Expected { expected: format!("the law `{name}` realizes (`skeleton {name} of Invoice {{ … }}`)"), found: other, span: self.peek_span() }),
+            }
+        }
+
         // `cell test T under "SAN-02", "SAN-03" { … }`: the rules of the law
         // this test shows at work (RFC 0002)
         let mut under: Vec<String> = Vec::new();
@@ -1005,7 +1022,7 @@ impl Parser {
                 Some(self.parse_expr()?)
             } else { None };
             return Ok(Spanned::new(
-                CellDef { law_guards: vec![], maps: vec![], under: vec![], kind, name, type_params, sections: vec![], agent_model: None, agent_skill: None, skeleton, nominal: Some(base), nominal_where: bound },
+                CellDef { of: None, law_guards: vec![], maps: vec![], under: vec![], kind, name, type_params, sections: vec![], agent_model: None, agent_skill: None, skeleton, nominal: Some(base), nominal_where: bound },
                 start.merge(self.prev_span()),
             ));
         }
@@ -1157,6 +1174,7 @@ impl Parser {
                 under,
                 maps,
                 law_guards: vec![],
+                of,
             },
             start.merge(end),
         ))

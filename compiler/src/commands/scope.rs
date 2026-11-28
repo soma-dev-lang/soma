@@ -52,7 +52,8 @@ pub fn scope(path: &PathBuf, wanted: &str) -> Result<Scope, String> {
     let manifest = crate::pkg::manifest::Manifest::load(&root.join("soma.toml")).ok();
     let loaded = law::load(manifest.as_ref(), &root);
     let base = |f: &str| Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let Some(the_law) = loaded.laws.iter().find(|l| l.file == wanted || base(&l.file) == base(wanted)) else {
+    // (RFC 0008: a law is named by its file or by its `law Name` — `--module Name`)
+    let Some(the_law) = loaded.laws.iter().find(|l| l.file == wanted || base(&l.file) == base(wanted)).or_else(|| super::modules::law_named(&loaded, wanted)) else {
         return Err(format!("`{}` is not a law of this program — its laws (soma.toml `[law] files`): {}", wanted,
             if loaded.laws.is_empty() { "none".to_string() } else { loaded.laws.iter().map(|l| l.file.clone()).collect::<Vec<_>>().join(", ") }));
     };
@@ -69,6 +70,10 @@ pub fn scope(path: &PathBuf, wanted: &str) -> Result<Scope, String> {
         for (who, _) in &s.exempt { signals.insert(who.clone()); }
     }
     let all = frame::build(&program);
+    // RFC 0008: every signal of a cell `of` this law is of its perimeter, debt or not
+    for sk in all.iter().filter(|sk| sk.cell.of.as_ref() == Some(&the_law.name)) {
+        for b in sk.bones.iter().filter(|b| b.in_face) { signals.insert(format!("{}.{}", sk.cell.name, b.name)); }
+    }
     let cells: BTreeSet<String> = signals.iter().filter_map(|s| s.split_once('.').map(|(c, _)| c.to_string())).collect();
     // the frontier: what the perimeter calls and is not of it
     let mut frontier: Vec<(String, String, bool)> = Vec::new();
@@ -190,6 +195,16 @@ pub fn graph(path: &PathBuf) -> Graph {
         on.sort(); on.dedup();
         (l.file.clone(), on)
     }).collect();
+    // RFC 0008: once a skeleton says `of`, what a law depends on is what it
+    // DECLARES (`uses`) — the order of work and of freezing comes from the
+    // law, and what the skeleton shows is compared to it, not followed
+    let depends = if frame::build(&program).iter().any(|sk| sk.cell.of.is_some()) {
+        loaded.laws.iter().map(|l| {
+            let mut on: Vec<String> = l.uses.iter().filter_map(|(u, _)| loaded.laws.iter().find(|o| &o.name == u).map(|o| o.file.clone())).collect();
+            on.sort();
+            (l.file.clone(), on)
+        }).filter(|(f, _)| laws.iter().any(|x| &x.file == f)).collect()
+    } else { depends };
     // an order of work: a law after the laws it depends on. A law is ready when
     // all it depends on is placed; when none is ready, what is left holds a
     // cycle — the smallest set of laws that depend only on each other and on
@@ -247,9 +262,12 @@ pub fn cmd_graph(path: &PathBuf, json: bool) {
         eprintln!("this program is under no law — name its laws in soma.toml `[law] files`");
         std::process::exit(1);
     }
+    // RFC 0008: what the laws declare, beside what the skeleton shows
+    let (declared_lines, declared_doc) = super::modules::graphs(&super::modules::open(path));
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "schema": "soma.law.graph/1",
+            "modules": declared_doc,
             "laws": g.laws.iter().map(|l| serde_json::json!({
                 "file": l.file, "law": l.law, "rules": l.rules.len(), "signals": l.signals.len(), "frontier": l.frontier.len(),
                 "depends_on": g.depends.iter().find(|(f, _)| f == &l.file).map(|(_, on)| on.clone()).unwrap_or_default(),
@@ -261,8 +279,9 @@ pub fn cmd_graph(path: &PathBuf, json: bool) {
         })).unwrap_or_default());
         return;
     }
+    for l in &declared_lines { println!("{}", l); }
     let width = g.laws.iter().map(|l| stem(&l.file).len()).max().unwrap_or(0);
-    println!("the laws of {} and what each depends on — through the signals its own signals call\n", path.display());
+    println!("the laws of {} and what each depends on — {}\n", path.display(), if declared_lines.is_empty() || declared_lines.iter().any(|l| l.starts_with("no skeleton says")) { "through the signals its own signals call" } else { "as the laws declare it (`uses`)" });
     for l in &g.laws {
         let on = g.depends.iter().find(|(f, _)| f == &l.file).map(|(_, on)| on.iter().map(|d| stem(d)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
         println!("  {:<width$}  {:>3} rule{}  {:>3} signal{}  frontier {:>3}   depends on: {}", stem(&l.file), l.rules.len(), if l.rules.len() == 1 { " " } else { "s" }, l.signals.len(), if l.signals.len() == 1 { " " } else { "s" }, l.frontier.len(),

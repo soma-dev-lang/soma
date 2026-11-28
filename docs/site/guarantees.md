@@ -88,6 +88,37 @@ leadership follows live membership and can split during a partition.
 `verify --strict` rejects the explicit warning about unproved distribution.
 See [cluster.md](cluster.md) for setup and migration.
 
+## Modules — what holds of the whole when it holds of each (available since Soma 5.0.0)
+
+A program under several laws that says `uses` in its laws and `of` on its
+skeletons (RFC 0008, `soma docs modules`). `soma check` holds: one owner
+per symbol, links allowed by an acyclic `uses`, closure by effects through
+queries, debts in their module.
+
+PROVEN — by `soma check` and `soma verify`, module by module:
+- no call that realizes an action is accepted in a state where one of its
+  `requires` is false, states of other modules included (this depends
+  neither on cycles nor on events);
+- every body stays in its frame;
+- "no forgotten path" (E0129, E0130) judged per module holds of the whole;
+- the debts of the whole are the disjoint union of those of the modules.
+
+CONDITIONAL — on numbers the last line of `soma check` prints:
+- an invariant of a module holds where a third party reads it, with zero
+  **re-entrant flow** through that module;
+- a module is replaced by another of the same frontier without verifying
+  anyone else, with zero re-entrant flow and zero **fallible listener**
+  above it.
+
+NOT COVERED:
+- the truth of a rule in a sentence, per module or in all — the modules
+  keep the accounts and bound what is read and rerun; they prove nothing
+  of a sentence;
+- the equality of a **copy** and its original;
+- the termination of a cascade of events;
+- a rule in a sentence whose meaning leans on a law its own law does not
+  use (its support is a lower bound).
+
 ## 3. NOT COVERED — know this before you rely on Soma
 
 - **Data-dependent rules inside handlers** ("amount ≤ order total", "no refund

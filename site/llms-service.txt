@@ -20,7 +20,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 - [llms-full.txt](https://soma-lang.dev/llms-full.txt): this file + full reference + every gotcha + every builtin, one fetch (~130 KB)
 - [llms-agents.txt](https://soma-lang.dev/llms-agents.txt): LLM agents — tools, capabilities, [task], hordes, budgets, mocks (`soma docs agents`); [llms-native.txt](https://soma-lang.dev/llms-native.txt): the `[native]` vocabulary, limits and costs (`soma docs native`)
 - [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--law`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
-- [llms-law.txt](https://soma-lang.dev/llms-law.txt): business rules outside the code — the `.law` file, `realizes` / `under` / `exempt`, `soma law` (`soma docs law`)
+- [llms-law.txt](https://soma-lang.dev/llms-law.txt): business rules outside the code — the `.law` file, `realizes` / `under` / `exempt`, `soma law` (`soma docs law`); several laws: a module is a law — `uses` / `export` in the law, `skeleton X of Law` ([llms-modules.txt](https://soma-lang.dev/llms-modules.txt), `soma docs modules`)
 - before WRITING a layer, its one-screen page: `soma docs law --brief` ([llms-law-brief.txt](https://soma-lang.dev/llms-law-brief.txt)), `soma docs skeleton --brief` ([llms-skeleton-brief.txt](https://soma-lang.dev/llms-skeleton-brief.txt)), `soma docs flesh`; `soma init --law demo`: a whole project under a law to imitate
 - [llms-releases.txt](https://soma-lang.dev/llms-releases.txt): what each release changed, newest first (`soma docs releases`)
 - [docs/robotics.md](https://soma-lang.dev/docs/robotics.md): 100 robotics robustness scenarios, reproduction commands and limits; offline with `soma docs robotics`; [cases/orbite-core/README.md](https://soma-lang.dev/cases/orbite-core/README.md): a 1,923-line protocol whose 13 rules are proven on the full program in 2 s, and [cases/orbite/README.md](https://soma-lang.dev/cases/orbite/README.md): the 69,000-line system 20 agents wrote around it ([orbite.tar.gz](https://soma-lang.dev/cases/orbite/orbite.tar.gz))
@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 4.1.1 (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 5.0.0 (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -831,6 +831,11 @@ this method nobody has to.
    can be written before the program exists. Lock it (`soma law app.cell
    --lock`). If you are the agent and the law is silent on what you need,
    ask; do not write the rule yourself.
+   **Several laws: the laws AND their graph.** A module is a law (`soma
+   docs modules`): each says what it leans on (`uses Account`) and what it
+   lets the others name (`export entity …`). `soma law . --modules` judges
+   the laws alone, before any skeleton, until it says "no defect"; the
+   owner locks. The cutting of the program is fixed here, by the law.
 2. **Write the skeleton.** Memory and its invariants, the state machines,
    and for each signal its frame: `reads`, `writes`, `calls`, `moves`, and
    `realizes` when the signal is an action the law speaks of; a `maps` for
@@ -840,6 +845,12 @@ this method nobody has to.
    the mirror (`soma doctor --program app.cell`), then freeze it (`soma
    skeleton app.cell --freeze` — refused until it checks and verifies).
    The last line of `verify` names the law it was given under.
+   With several laws, ONE MODULE AT A TIME, from the bottom: `soma module
+   app.cell Law` is all there is to read for it; its skeletons say `of
+   Law`; a call the law does not allow is refused (E0156) — remove it, or
+   carry it to the owner as a missing `uses`. Freeze the module, write its
+   flesh and its tests (`soma test --module Law`), then the next one up.
+   After a change in a frozen module: `soma test --affected Law`.
 3. **Write a test that fails.** A scenario from the life of the business —
    a day of the fund, a refused order — not a walk through the code. See it
    fail before the body exists: a test that has never failed has shown
@@ -1510,6 +1521,12 @@ calls, 0 events nobody hears, 0 slots read only by their writers, 0 second paths
 stale`. Every number is there, zero included; `not_judged` in `--json`. A green check is not a faithful
 program: that line is what to report.
 
+**Modules (RFC 0008).** When the laws say `uses`, a skeleton says which law it realizes — `skeleton Invoices of Invoice { … }` —
+and belongs to that module whole. It maps the states of ITS law, owes the rules of ITS law, calls the modules its law uses and
+hears the events of those (calls go down, events go up): E0151–E0156, each with its two ways out. `soma module app.cell Invoice`
+prints all there is to read to work in it; `soma skeleton app.cell --frontier` what the others use of it; `--amend` says whether
+a change touched that frontier and whom to verify again; `--module Name` is `--law <file>`. One page: `soma docs modules`.
+
 **One law at a time.** A large program does not fit in what you can read; a law does. `--law <file>` (a
 file of soma.toml `[law] files`) restricts a command to the perimeter of that law — its rules, the signals
 that serve, owe or are exempt from one of them, their cells:
@@ -1949,12 +1966,233 @@ open, `soma next` does not hand out the rules and the holes that wait for
 it; when all that is left waits, it answers `question` and exits 3 — stop,
 and report the question.
 
+## Several laws: a module is a law
+
+A law says which laws it leans on and what it lets them name:
+
+```
+law Invoice
+uses Account                                  // one line per law used
+
+export entity Invoice "An invoice of an account."
+state  draft(Invoice): Bool "…"               // not exported: this law's alone
+```
+
+A symbol is declared once; a law names, of another, only what a law it
+uses DIRECTLY exports; `uses` has no cycle; an action is never exported,
+and a rule is never about the action of another law (E0146–E0150). A
+second declaration of a symbol is a warning in editions 2026 and 2027.
+`soma law . --modules` judges the laws alone — it reads no skeleton — and
+`soma law app.cell "ID"` gives the SUPPORT of a rule: the laws it touches.
+A rule that touches several lives in a law that uses the others. The rest
+— `skeleton X of Law`, what a cell may call and hear, what holds of the
+whole — is one page: `soma docs modules`.
+
 ## When the law is silent or wrong
 
 Do not add a rule in the code, and do not `exempt` a signal to make the
 check pass. Say what is missing to the person who owns the law: the rule you
 think applies, the signal, and why. A new rule enters the `.law` file, the
 law is locked again, and the check then tells you every place that owes it.
+
+---
+
+# Soma — modules: a program under a law, written and verified by pieces
+
+> A program under a law that is too large for one reader — an agent first —
+> is written and verified one module at a time, and what is established on
+> a module holds of the whole. A MODULE IS A LAW: there is no word
+> `module`. The laws say what each leans on (`uses`) and lets the others
+> name (`export`), before any skeleton; each skeleton says which law it
+> realizes (`of`); `soma check` holds the skeleton to what the laws allow.
+> A project with no `uses` and no `of` is one implicit module, and nothing
+> on this page applies to it.
+> This text is in the binary: `soma docs modules`. RFC 0008.
+
+## In the law
+
+    law Invoice
+    uses Account                 // one line per law used, after `law`
+
+    export entity Invoice "An invoice of an account."
+    export state  committed(Invoice): Bool "The invoice is committed."
+    state  draft(Invoice): Bool "The invoice is still a draft."     // this law's alone
+
+    action Billing(a: Account) "The billing of an account."
+    rule "I-1" "A frozen account is not billed"
+        about    Billing
+        requires Billing(a): not frozen(a)       // `frozen`: exported by Account
+
+- A law OWNS what it declares. A symbol (entity, state, term, action) is
+  declared once in a project.
+- `export` stands before `entity`, `state` or `term`. An action is never
+  exported: it is realized, and guarded, by its own law.
+- A law names, of another law, only what a law it uses DIRECTLY exports.
+  `uses` is not transitive: if Payment uses Invoice and Invoice uses
+  Account, Payment does not see Account — it says `uses Account` too.
+- `uses` has no cycle. What two laws need of each other belongs to one of
+  them, or to a third law that uses both.
+- `law.lock` holds the text of a law, so its `uses` and `export`: adding
+  one is a change of the law, reviewed by the person who owns it. That is
+  how a dependency hidden in a sentence reaches its owner.
+
+**Where a rule that touches several modules lives.** The SUPPORT of a rule
+is the laws that own the symbols it names, with its own (`soma law
+app.cell "ID"` prints it). A rule is declared in a law that uses every
+other law of its support:
+- a guard that reads a neighbour's state lives in the law of the ACTION;
+- an invariant over the states of two laws lives in the one that uses the
+  other, or in a third law that uses both;
+- a sentence that says two acts of two modules is two rules, one in each
+  law. The compiler cannot split a sentence; it refuses the shared debt.
+
+    soma law . --modules         # the laws alone: owns, exports, uses, order, defects
+    soma migrate --modules       # a project written before: what it would say (writes nothing)
+
+`soma law <folder> --modules` reads no skeleton: it runs on a project that
+has only its laws. Get it to "no defect", then have the laws locked: the
+cutting is fixed before any skeleton.
+
+| Code | What the laws get wrong |
+|---|---|
+| E0146 | a symbol declared by two laws |
+| E0147 | `uses` of a law the project does not hold, or of itself |
+| E0148 | the laws use each other in a circle (the whole circle is named) |
+| E0149 | a symbol of a law not used directly, or not exported |
+| E0150 | a rule on, or about, the action of another law |
+| warning | a law used whose symbols nothing names; a law past the reading budget |
+
+## In the skeleton
+
+    skeleton Invoices of Invoice {
+        memory { done: Map<Invoice, Bool> [persistent] }
+        maps committed(f) = done.get(f) == true
+        face {
+            signal bill(a: Account) -> Bool
+                writes done
+                calls Accounts.is_frozen        // Account: a law Invoice uses
+                emits invoice_committed
+                realizes Billing(a)
+        }
+    }
+
+A cell realizes ONE law: its memory, its machines and its signals belong
+to that module, a signal that owes no rule included.
+
+| Code | What `soma check` refuses |
+|---|---|
+| E0151 | a skeleton with no `of`, when another has one |
+| E0152 | `of` names no law of the project |
+| E0153 | the `maps` of a state stands in a cell of another module than the law that owns the state |
+| E0154 | a `maps` reads, outside its cell, something else than a QUERY of its module or of a module its law uses |
+| E0155 | a signal `realizes` an action, a term or a rule of another law than its cell's |
+| E0156 | a signal calls a module its law does not use, or hears an event of one |
+
+So **calls go down and events go up**: a module calls the modules its law
+uses; what it must tell a module above, it says by an event (`emits`),
+which a signal of that name hears. The skeleton cannot close a cycle the
+laws forbid. E0156 gives the two ways out: remove the link, or have the
+owner of the law add `uses`.
+
+A QUERY is a signal whose frame writes nothing, emits nothing, moves
+nothing, and calls queries only. A `maps` may read a neighbour through
+one: `maps delegated(f) = Accounts.pays_for(Invoices.account_of(f))`. The
+closure by effects follows it: every signal that writes a slot such a
+query reads says `realizes` or `silent` (a warning; E0138 in edition 2028).
+
+A rule of a law ABOVE that is about a term of this module is owed by the
+cells of that law, not by this module's: a signal owes its own law only.
+
+**The frontier** of a module is computed, never written: its signals
+another module calls, its events another module hears.
+
+    soma skeleton app.cell --frontier [Law]     # each one with its contract, and who uses it
+    soma skeleton app.cell --amend              # says: "frontier of Invoice changed (…): Payment to verify again"
+                                                #    or: "frontier of Account unchanged: the change stays inside the module"
+
+`skeleton.lock` holds the frames, so it holds the frontier (and `of`).
+
+## Working in one module
+
+    soma module app.cell Invoice        # ALL there is to read: the law; its cells, frames and comments;
+                                        # of each law it uses, the exports and the contract of what is called.
+                                        # Never a body, a slot or an unexported symbol of a neighbour.
+    soma check app.cell --module Invoice        # `--module Name` is `--law <file>`: on check, verify, next, law, doctor
+    soma test app.cell --module Invoice         # the tests under its rules
+    soma test app.cell --affected Invoice       # those, and the tests of every module above it
+    soma skeleton app.cell --freeze --law lois/invoice.law    # the laws it uses are frozen first
+    soma next app.cell                          # a defect of the laws first (`laws`, exit 3: the owner's), then the lowest module not finished
+
+The order: the laws and their graph, locked → the lowest module: its
+skeleton, frozen; its flesh; its tests → the next one up. After a change in
+a frozen module: `soma test --affected`.
+
+The last line of `soma module` counts what was printed (rules, signals,
+elements of frontier, estimated tokens). `[modules] rules = 50` and
+`reading_tokens = …` in soma.toml set a budget; past it is a warning,
+never an error. The default of 50 rules is not calibrated.
+
+## What is measured and not refused
+
+On the last line of `soma check`, zeros included:
+
+    … 3 modules, 0 links outside the law, 1 re-entrant flow, 1 fallible listener,
+      2 copies between modules, 40 rules in sentences whose support is a lower bound
+
+- **re-entrant flow** — calls and events leave a set of modules and come
+  back while a call is still running. An invariant of one of them is not
+  established at the moment another reads it.
+- **fallible listener** — a signal that hears another module's event and
+  is, or reaches, a signal the law or a contract guards. When the guard
+  refuses, the listener fails and its emitter fails with it.
+- **copy between modules** — a `held` slot whose source is in another
+  module, or a slot written by a signal that calls and emits nothing and
+  that a module below calls. Nothing proves it equal to its original; a
+  `maps` reading a query needs no copy.
+- **support that is a lower bound** — a rule in a sentence that names no
+  symbol of another law: it may still lean on one, and no tool can tell.
+
+Listeners run when the event is emitted, inside the emitter's call. That
+is not changed here; it is measured.
+
+`soma law app.cell --graph` prints both graphs — what the laws declare,
+what the skeleton shows — and where they differ. The order of work comes
+from the declared one.
+
+## What holds of the whole, and what does not
+
+Checked on the text: one owner per symbol; memory private to a cell;
+links allowed by an acyclic `uses`; closure by effects, queries included;
+debts in their module. Then, if every module passes `check` and `verify`:
+
+| | |
+|---|---|
+| PROVEN | no call that realizes an action is accepted in a state where one of its `requires` is false — states of other modules included; this depends neither on cycles nor on events |
+| PROVEN | every body stays in its frame |
+| PROVEN | "no forgotten path" (E0129, E0130) judged module by module holds of the whole |
+| PROVEN | the debts of the whole are the disjoint union of the modules' — for the rules in sentences, this is all that composes |
+| CONDITIONAL | an invariant of a module holds where a third party reads it — with ZERO re-entrant flow through that module |
+| CONDITIONAL | a module is replaced by another of the same frontier without verifying anyone else — with zero re-entrant flow and zero fallible listener above it |
+| NOT COVERED | the truth of a rule in a sentence, per module or in all: the modules keep the accounts (who owes what), bound what is read and what tests are rerun — not a proof |
+| NOT COVERED | the equality of a copy and its original; the termination of a cascade of events; a sentence whose meaning leans on a law its own law does not use |
+
+The conditions are numbers on the last line of `soma check`: the tool says,
+program by program, whether they are met.
+
+## Editions
+
+A project with no `uses`, no `export` and no `of` behaves as before. What
+would refuse a program that ran — a symbol declared by two laws, a writer
+reached through a query — is a warning in editions 2026 and 2027 and an
+error in edition 2028. A project that writes one `uses` or one `of` has
+chosen the modules: every check above applies, whatever its edition.
+
+## Not there
+
+A word `module`; a declaration beside the laws; `export` on a signal; a
+third lock for the frontier; `assumes` (a sentence supposed of a neighbour
+that nothing judges would look like a proof); nested modules; `soma verify
+--module` with the neighbours replaced by their frontier.
 
 ---
 
@@ -2080,6 +2318,20 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 5.0.0: a module is a law (RFC 0008). A program under several laws is
+written and verified one module at a time. A law says `uses Account` and
+`export entity …`; a skeleton says `of Invoice`; `soma check` holds each cell
+to what its law allows — it maps, owes, calls and hears its own module and the
+modules its law uses: calls go down, events go up (E0146 to E0156). `soma law
+<folder> --modules` judges the laws alone; `soma module app.cell Law` prints
+all there is to read for one module; `soma skeleton --frontier`, `soma test
+--module` / `--affected`, `soma migrate --modules`. Measured, not refused:
+re-entrant flows, fallible listeners, copies between modules. The closure by
+effects follows a `maps` through the queries it calls. `soma law` no longer
+says FAILS of a test `soma test` passes (a defect of 4.1.0 and 4.1.1).
+Edition 2028 exists. A project with no `uses` and no `of` behaves as before,
+with warnings. One page: `soma docs modules`.
 
 Soma 4.1.1: what 4.1.0 left out. A test under a rule in a sentence that
 fails because the law refuses its call first, for a formal rule, is said not
@@ -2834,6 +3086,37 @@ quorum. A resource-only scale block leaves memory local. Advisory scheduler
 leadership follows live membership and can split during a partition.
 `verify --strict` rejects the explicit warning about unproved distribution.
 See [cluster.md](cluster.md) for setup and migration.
+
+## Modules — what holds of the whole when it holds of each (available since Soma 5.0.0)
+
+A program under several laws that says `uses` in its laws and `of` on its
+skeletons (RFC 0008, `soma docs modules`). `soma check` holds: one owner
+per symbol, links allowed by an acyclic `uses`, closure by effects through
+queries, debts in their module.
+
+PROVEN — by `soma check` and `soma verify`, module by module:
+- no call that realizes an action is accepted in a state where one of its
+  `requires` is false, states of other modules included (this depends
+  neither on cycles nor on events);
+- every body stays in its frame;
+- "no forgotten path" (E0129, E0130) judged per module holds of the whole;
+- the debts of the whole are the disjoint union of those of the modules.
+
+CONDITIONAL — on numbers the last line of `soma check` prints:
+- an invariant of a module holds where a third party reads it, with zero
+  **re-entrant flow** through that module;
+- a module is replaced by another of the same frontier without verifying
+  anyone else, with zero re-entrant flow and zero **fallible listener**
+  above it.
+
+NOT COVERED:
+- the truth of a rule in a sentence, per module or in all — the modules
+  keep the accounts and bound what is read and rerun; they prove nothing
+  of a sentence;
+- the equality of a **copy** and its original;
+- the termination of a cascade of events;
+- a rule in a sentence whose meaning leans on a law its own law does not
+  use (its support is a lower bound).
 
 ## 3. NOT COVERED — know this before you rely on Soma
 
@@ -3943,3 +4226,50 @@ flesh Desk {
 ```
 Name the source (three arguments), or list every edge into the target
 (`moves resolved -> closed, new -> closed`, or `moves * -> closed`).
+
+## 31. A module is a law: what `uses`, `export` and `of` refuse
+
+A project whose laws say `uses` (or one skeleton says `of`) has chosen the
+modules; the messages below are the real ones. One page: `soma docs modules`.
+
+```
+error[E0146]: lois/invoice.law: `Account` is declared by the law `Account` (lois/account.law) and again here, in other words — a symbol has one owner: keep the declaration in `Account`, write `export` before it there, and `uses Account` here
+error[E0147]: lois/invoice.law:3: `uses Ledger` names no law of the project — the laws are Account, Invoice
+error[E0148]: lois/a.law: the laws use each other in a circle: A → B → C → A — `uses` has no cycle: what two laws need of each other belongs to one of them, or to a third law that uses both
+error[E0149]: lois/invoice.law:7: the rule "I-1" names `closed`, a state the law `Account` does not export — write `export state closed…` in lois/account.law (a change of that law: its owner's)
+error[E0150]: lois/invoice.law:15: the rule "I-2" requires something of `Closing`, an action of the law `Account` — an action is guarded by its own law: move the rule to lois/account.law, which may read the states `Invoice` exports
+```
+These five are the LAW's, so their remedy is its owner's: report them, do
+not edit the `.law`. `uses` is not transitive — a law says `uses` for every
+law it names a symbol of.
+
+```
+error: `skeleton Payments` does not say which law it realizes, and other skeletons of the program do — a cell belongs to one module: write `skeleton Payments of <Law> { … }`   (E0151; `of` an unknown law: E0152)
+error: `maps committed` stands in `Payments`, a cell of the module `Payment`, and the state `committed` belongs to the law `Invoice` — a state is defined in a cell of the law that owns it   (E0153)
+error: `maps settled` in `Payments` reads through `Accounts.is_frozen`, a signal of the module `Account`, which the law `Payment` does not use   (E0154)
+error: `Payments.settle` is a signal of the module `Payment` and realizes `Commit`, a term of the law `Invoice` — a signal owes the rules of its own law   (E0155)
+error: the module `Account` calls the module `Invoice`, which the law `Account` does not use (1 link: `Accounts.note → Invoices.commit`) — a call goes to a module the law uses: remove the call, or have the owner of the law add `uses Invoice` to `Account` (what `Account` must tell a module above it, it says by an event)   (E0156)
+```
+```soma
+skeleton Accounts of Account {
+    memory { ice: Map<String, Bool> [persistent] }
+    face {
+        signal freeze(a: String) -> Bool
+            writes ice
+            emits account_frozen          // a module above hears it: no call upward
+            silent "the law names no action for a freeze"
+    }
+}
+skeleton Invoices of Invoice {            // law Invoice says `uses Account`
+    memory { held_back: Map<String, Bool> [persistent] }
+    face {
+        signal account_frozen(a: String) -> Bool
+            writes held_back
+            silent "a mark"
+    }
+}
+```
+Calls go down, events go up. A warning is not a refusal: `a re-entrant
+flow`, `hears … and reaches a signal the law or a contract guards`, `holds
+a copy of what another module owns` are MEASURES, counted on the last line
+of `soma check` — report the numbers, do not silence them.

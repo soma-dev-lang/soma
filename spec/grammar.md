@@ -31,10 +31,10 @@ interior ::= "interior" ws "{" ws ( ( cell | skeleton ) ws )* "}"
 
 ## Skeleton and flesh
 
-A skeleton is a cell without handler bodies: each signal of its face carries a frame. A flesh holds the bodies, and only them.
+`skeleton Invoices of Invoice`: the law — the module — the cell realizes (RFC 0008). A skeleton is a cell without handler bodies: each signal of its face carries a frame. A flesh holds the bodies, and only them.
 
 ```gbnf
-skeleton ::= "skeleton" ws1 ( "agent" ws1 )? name ws brackets? ws "{" ws ( skeleton-section ws )* "}"
+skeleton ::= "skeleton" ws1 ( "agent" ws1 )? name ( ws1 "of" ws1 name )? ws brackets? ws "{" ws ( skeleton-section ws )* "}"
 skeleton-section ::= face | memory | state | every | after | const | interior | loose-section | law-maps
 flesh ::= "flesh" ws1 name ws "{" ws ( handler ws )* "}"
 loose-section ::= ( "rules" | "runtime" | "scale" | "cost" ) ws braces

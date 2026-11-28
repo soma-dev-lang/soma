@@ -132,7 +132,7 @@ enum Commands {
         #[arg(long, value_name = "TARGET")]
         target: Option<String>,
         /// Only the perimeter of one law (a file of soma.toml `[law] files`): its rules, the signals that serve or owe them, their cells
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
     },
     /// Lint for anti-patterns and suggest improvements
@@ -175,7 +175,7 @@ enum Commands {
         #[arg(long)]
         properties: bool,
         /// Only the perimeter of one law (a file of soma.toml `[law] files`): its rules, the signals that serve or owe them, their cells
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
         /// Write the proof as an artifact: sources and toolchain hashed, every property with its verdict class, one digest
         #[arg(long, value_name = "OUT.json")]
@@ -192,6 +192,23 @@ enum Commands {
         /// Path to the .cell file containing test cells
         file: PathBuf,
         /// Output as JSON (for agents): one record per rule, then the totals
+        #[arg(long)]
+        json: bool,
+        /// Only the tests under the rules of one module — a law, by its name or its file (RFC 0008)
+        #[arg(long, value_name = "LAW")]
+        module: Option<String>,
+        /// The tests of one module and of every module above it: what a change in it can break
+        #[arg(long, value_name = "LAW")]
+        affected: Option<String>,
+    },
+    /// What one reads to work in a module (RFC 0008): its law, its cells and signals with
+    /// their frames and comments, and the frontier of each law it uses — never the inside of a neighbour
+    Module {
+        /// Path to the .cell source file
+        file: PathBuf,
+        /// The law, by its name (`law Name`) or its file
+        name: String,
+        /// Output as JSON (for agents)
         #[arg(long)]
         json: bool,
     },
@@ -253,8 +270,11 @@ enum Commands {
         /// With `Cell.signal`: the brief with every callee's frame and whole comment and every type unrolled to the end (by default: callees by their first sentence, types one level deep)
         #[arg(long)]
         full: bool,
+        /// The frontier of each module (RFC 0008), or of one law: its signals other modules call, with their contract, and its events other modules hear
+        #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "LAW")]
+        frontier: Option<String>,
         /// With `--index`: the perimeter of one law — its rules, the signals that serve or owe them, their cells, and the frontier (what they call outside, with its signature and whether it has a body)
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
     },
     /// Where a signal is declared, where its body is, and every call of it — program and tests — as file:line
@@ -300,8 +320,11 @@ enum Commands {
         #[arg(long)]
         questions: bool,
         /// Only one law of the program (a file of soma.toml `[law] files`): its rules, and what speaks of them
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
+        /// The modules (RFC 0008), on the laws alone: what each law owns, exports and uses, an order of work, and what the laws get wrong. Reads no skeleton: FILE may be the project's folder
+        #[arg(long)]
+        modules: bool,
         /// The graph of the laws: what each depends on (through what its signals call), an order of work, the cycles to be played together, and the signals under no law
         #[arg(long)]
         graph: bool,
@@ -408,7 +431,7 @@ enum Commands {
         #[arg(long, value_name = "FILE")]
         program: Option<PathBuf>,
         /// With `--program`: only the perimeter of one law
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
         /// Output as JSON (for agents)
         #[arg(long)]
@@ -425,7 +448,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
         /// Only the perimeter of one law (a file of soma.toml `[law] files`): its rules, the signals that serve or owe them, their cells
-        #[arg(long, value_name = "LAW_FILE")]
+        #[arg(long, alias = "module", value_name = "LAW_FILE")]
         law: Option<String>,
     },
     /// Write the body of ONE signal in the flesh of its cell — the body on stdin — then check it: it changes no skeleton, no other handler, no law
@@ -578,10 +601,16 @@ enum Commands {
     Migrate {
         /// Source provider
         #[arg(long)]
-        from: String,
+        from: Option<String>,
         /// Target provider
         #[arg(long)]
-        to: String,
+        to: Option<String>,
+        /// What `uses`, `export` and `of` this project would say (RFC 0008) — proposed, nothing is written. Takes the project's folder or its program
+        #[arg(long, num_args = 0..=1, default_missing_value = ".", value_name = "PROJECT")]
+        modules: Option<PathBuf>,
+        /// Output as JSON (for agents)
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -741,7 +770,11 @@ fn main_inner() {
                 commands::serve::cmd_serve(&file, port, &host, verbose, join.as_deref(), no_check, &mut registry);
             }
         }
-        Commands::Test { file, json } => {
+        Commands::Test { file, json, module, affected } if module.is_some() || affected.is_some() => {
+            let above = affected.is_some();
+            commands::modules::cmd_test_module(&file, &module.or(affected).unwrap_or_default(), above, json)
+        }
+        Commands::Test { file, json, .. } => {
             if file.is_dir() { run_over_dir("test", &file, json, &[]); }
             commands::test_cmd::cmd_test(&file, json, &mut registry)
         }
@@ -775,7 +808,10 @@ fn main_inner() {
         Commands::Repl => commands::repl::cmd_repl(&mut registry),
         Commands::AddProvider { name } => commands::provider::cmd_add_provider(&name),
         Commands::TestProvider { name } => commands::provider::cmd_test_provider(&name),
-        Commands::Migrate { from, to } => commands::provider::cmd_migrate(&from, &to),
+        Commands::Migrate { modules: Some(project), json, .. } => commands::modules::cmd_migrate(&project, json),
+        Commands::Migrate { from: Some(from), to: Some(to), .. } => commands::provider::cmd_migrate(&from, &to),
+        Commands::Migrate { .. } => { eprintln!("error: `soma migrate --modules [project]` proposes the modules of a project; `soma migrate --from <provider> --to <provider>` moves data"); std::process::exit(4) }
+        Commands::Module { file, name, json } => commands::modules::cmd_module(&file, &name, json),
         Commands::Props => commands::props::cmd_props(&registry),
         Commands::Verify { files, json, strict, summary, properties, attest, check_attestation, law } => {
             if let (Some(l), false) = (&law, json) { verify_perimeter(&files, strict, l); }
@@ -815,9 +851,10 @@ fn main_inner() {
                 std::process::exit(1);
             }
         }
-        Commands::Skeleton { file, signal, json, index, split, freeze, amend, full, law } => {
+        Commands::Skeleton { file, signal, json, index, split, freeze, amend, full, law, frontier } => {
             commands::skeleton::BRIEF_FULL.with(|f| f.set(full));
-            if freeze || amend { commands::skeleton::cmd_freeze(&file, amend, law.as_deref()) }
+            if let Some(only) = frontier.as_deref() { commands::modules::cmd_frontier(&file, only, json) }
+            else if freeze || amend { commands::skeleton::cmd_freeze(&file, amend, law.as_deref()) }
             else if let Some(l) = law.as_deref().filter(|_| index || signal.is_none()) { commands::scope::cmd_index(&file, l, json) }
             else if index { commands::skeleton::cmd_index(&file) }
             else { commands::skeleton::cmd_skeleton(&file, signal.as_deref(), json, split) }
@@ -825,6 +862,7 @@ fn main_inner() {
         Commands::Rename { file, signal, new_name, dry_run } => commands::refs::cmd_rename(&file, &signal, &new_name, dry_run),
         Commands::Refs { file, signal, json } => commands::refs::cmd_refs(&file, &signal, json),
         Commands::Holes { file, only, json } => commands::skeleton::cmd_holes(&file, only.as_deref(), json),
+        Commands::Law { file, json, modules: true, .. } => commands::modules::cmd_modules(&file, json),
         Commands::Law { file, json, graph: true, .. } => commands::scope::cmd_graph(&file, json),
         Commands::Law { file, rule, todo, lock, json, map, no_run, questions, law, .. } => commands::law::cmd_law(&file, rule.as_deref(), todo, lock, json, map, no_run, questions, law.as_deref()),
         Commands::Docs { topic, brief } => commands::docs::cmd_docs(&if brief { format!("{}-brief", topic) } else { topic }),

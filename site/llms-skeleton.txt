@@ -227,6 +227,12 @@ calls, 0 events nobody hears, 0 slots read only by their writers, 0 second paths
 stale`. Every number is there, zero included; `not_judged` in `--json`. A green check is not a faithful
 program: that line is what to report.
 
+**Modules (RFC 0008).** When the laws say `uses`, a skeleton says which law it realizes — `skeleton Invoices of Invoice { … }` —
+and belongs to that module whole. It maps the states of ITS law, owes the rules of ITS law, calls the modules its law uses and
+hears the events of those (calls go down, events go up): E0151–E0156, each with its two ways out. `soma module app.cell Invoice`
+prints all there is to read to work in it; `soma skeleton app.cell --frontier` what the others use of it; `--amend` says whether
+a change touched that frontier and whom to verify again; `--module Name` is `--law <file>`. One page: `soma docs modules`.
+
 **One law at a time.** A large program does not fit in what you can read; a law does. `--law <file>` (a
 file of soma.toml `[law] files`) restricts a command to the perimeter of that law — its rules, the signals
 that serve, owe or are exempt from one of them, their cells:

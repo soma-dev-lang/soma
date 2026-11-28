@@ -24,7 +24,7 @@ module.exports = grammar({
     section: $ => choice($.face, $.memory, $.state, $.handler, $.every, $.after, $.const, $.interior, $.variants, $.loose_section, $.test_rule),
     const: $ => seq("const", $.name, "=", $.unary),
     interior: $ => seq("interior", "{", repeat(choice($.cell, $.skeleton)), "}"),
-    skeleton: $ => seq("skeleton", optional("agent"), $.name, optional($.brackets), "{", repeat($.skeleton_section), "}"),
+    skeleton: $ => seq("skeleton", optional("agent"), $.name, optional(seq("of", $.name)), optional($.brackets), "{", repeat($.skeleton_section), "}"),
     skeleton_section: $ => choice($.face, $.memory, $.state, $.every, $.after, $.const, $.interior, $.loose_section, $.law_maps),
     flesh: $ => seq("flesh", $.name, "{", repeat($.handler), "}"),
     loose_section: $ => seq(choice("rules", "runtime", "scale", "cost"), $.braces),

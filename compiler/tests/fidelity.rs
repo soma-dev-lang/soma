@@ -78,7 +78,7 @@ fn the_last_line_says_what_was_not_judged() {
     assert_eq!(code, 0, "{out}");
     let last = out.lines().last().unwrap();
     // every number, zero included; what no tool judges first, what the frames show after
-    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law, 0 signals that realize one rule, not a term", "{out}");
+    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law, 0 signals that realize one rule, not a term, 1 module (no law says `uses`)", "{out}");
     // (`level` and `moved` serve, owe and are exempt from no rule)
     assert_eq!(v_none(&d), serde_json::json!(["Shelf.level", "Shelf.moved"]));
     let (out, _) = soma(&d, &["check", "app.cell", "--json"]);
@@ -204,7 +204,7 @@ fn a_skeleton_says_who_calls_a_signal_and_what_a_slot_is_held_from() {
     let (out, code) = soma(&d, &["check", "app.cell"]);
     assert_eq!(code, 0, "warnings in this edition: {out}");
     assert!(out.contains("`Accounts.owed` is an `entry` that takes an entity the law guards") && out.contains("a second path"), "{out}");
-    assert!(out.contains("`Accounts.adjust` writes a source of a `held` slot and does not have its holder in its `calls`"), "{out}");
+    assert!(out.contains("`Accounts.adjust` writes a source of a `held` slot and does not reach its holder"), "{out}");
     assert!(out.contains("`Accounts.audit` is `internal` and no signal of the program has it in its `calls`"), "{out}");
     let last = out.lines().last().unwrap();
     assert!(last.contains("0 signals neither entry nor internal") && last.contains("2 signals nobody calls")
@@ -588,7 +588,7 @@ fn the_graph_of_the_laws_gives_an_order_names_the_cycles_and_the_signals_under_n
     assert_eq!(v["cycles"].as_array().unwrap().len(), 1, "{out}");
     // …and the last line of check counts them
     let (out, _) = soma(&d, &["check", "app.cell"]);
-    assert!(out.lines().last().unwrap().ends_with("2 signals under no law, 0 signals that realize one rule, not a term"), "{out}");
+    assert!(out.lines().last().unwrap().ends_with("2 signals under no law, 0 signals that realize one rule, not a term, 1 module (no law says `uses`)"), "{out}");
 }
 
 #[test]
@@ -722,4 +722,20 @@ fn a_mock_with_its_arguments_and_no_for_is_told_the_form() {
     std::fs::write(d.join("app.cell"), "cell A {\n    on f(x: String) { return 1 }\n}\ncell test T {\n    rules {\n        mock A.f (100)\n        assert A.f(\"a\") == 100\n    }\n}\n").unwrap();
     let (out, code) = soma(&d, &["test", "app.cell"]);
     assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn a_second_path_and_a_held_slot_follow_calls_of_calls_and_events_heard() {
+    // `owed` calls `card`, which calls `find` — the guarded signal, two calls away;
+    // `adjust` emits `changed`, which a signal of that name hears and which calls the holder
+    let src = declared("entry\n            calls card", "card", "")
+        .replace("internal \"the caller holds the account\"\n            reads cards", "internal \"the caller holds the account\"\n            reads cards\n            calls find")
+        .replace("            calls card\n            realizes Lookup(a)\n\n        // Rebuilds", "            calls card\n            emits changed\n            realizes Lookup(a)\n\n        // Hears that a line changed.\n        signal changed(a: Account) -> Int\n            internal \"an event of this cell\"\n            calls recompute\n\n        // Rebuilds");
+    assert!(src.contains("emits changed") && src.contains("calls find"), "the fixture was not rewritten");
+    let d = project2("two_deep", &src);
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("a second path —") && !out.contains("goes stale"), "{out}");
+    let last = out.lines().last().unwrap();
+    assert!(last.contains("0 second paths") && last.contains("0 held states that can go stale"), "{last}");
 }

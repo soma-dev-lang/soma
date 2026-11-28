@@ -239,9 +239,11 @@ pub fn render_frozen(sk: &CellSkeleton) -> String {
 fn render_cell(sk: &CellSkeleton, notes: bool, out: &mut String) {
     let cell = sk.cell;
     let kind = if cell.kind == CellKind::Agent { "skeleton agent" } else { "skeleton" };
+    // RFC 0008: the law the cell realizes
+    let of = cell.of.as_ref().map(|l| format!(" of {}", l)).unwrap_or_default();
     match sk.parent {
-        Some(p) => out.push_str(&format!("{} {} {{   // interior of {}\n", kind, cell.name, p)),
-        None => out.push_str(&format!("{} {} {{\n", kind, cell.name)),
+        Some(p) => out.push_str(&format!("{} {}{} {{   // interior of {}\n", kind, cell.name, of, p)),
+        None => out.push_str(&format!("{} {}{} {{\n", kind, cell.name, of)),
     }
     for section in &cell.sections {
         match &section.node {
@@ -321,7 +323,7 @@ fn promise_line(c: &Constraint) -> String {
     }
 }
 
-fn bone_head(b: &Bone) -> String {
+pub(crate) fn bone_head(b: &Bone) -> String {
     let ret = b.return_type.map(|r| format!(" -> {}", format_spanned(r))).unwrap_or_default();
     format!("{} {}({}){}", if b.tool { "tool" } else { "signal" }, b.name, format_params(b.params), ret)
 }
@@ -1142,6 +1144,7 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool, law: Option<&str>) {
             let diff = lock::compare(old, &held, true);
             if diff.is_empty() { println!("nothing to amend: the skeletons {} holds are unchanged (it holds the laws {})", lock_path.display(), old.partial.join(", ")); return; }
             for d in &diff { println!("{}", d); }
+            for l in super::modules::frontier_note(&super::modules::open(path), old, &held) { println!("{}", l); }
             if let Err(e) = std::fs::write(&lock_path, lock::render(&file_name, &held, &old.partial)) { eprintln!("error: cannot write {}: {}", lock_path.display(), e); std::process::exit(1); }
             println!("amended {} — it still holds the laws {} only", lock_path.display(), old.partial.join(", "));
             return;
@@ -1154,6 +1157,7 @@ pub fn cmd_freeze(path: &PathBuf, amend: bool, law: Option<&str>) {
             for who in &notes { println!("the comment of `{}` changed: recorded", who); }
             if old.file != file_name { println!("{} was the lock of {}: it becomes the lock of {}", lock_path.display(), old.file, file_name); }
             for d in &diff { println!("{}", d); }
+            for l in super::modules::frontier_note(&super::modules::open(path), old, &now) { println!("{}", l); }
         }
         (Ok(None), _) => {}
     }
@@ -1185,6 +1189,9 @@ fn freeze_law(path: &PathBuf, law: &str) {
     let lock_path = lock::path_for(path);
     let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let g = super::scope::graph(path);
+    // (RFC 0008: a law is named by its file, or by its `law Name`)
+    let by_name = g.laws.iter().find(|l| l.law == law || std::path::Path::new(&l.file).file_name().is_some_and(|n| n.to_string_lossy() == law)).map(|l| l.file.clone());
+    let law = by_name.as_deref().unwrap_or(law);
     let Some(block) = g.order.iter().find(|b| b.iter().any(|l| l == law)) else {
         eprintln!("error: `{}` is not a law of this program — its laws: {}", law, g.laws.iter().map(|l| l.file.clone()).collect::<Vec<_>>().join(", "));
         std::process::exit(4);

@@ -82,7 +82,7 @@ fn init_law_writes_a_whole_project_under_a_law_and_it_holds() {
     let (out, code) = soma(&d, &["init", "--law", "shop"]);
     assert_eq!(code, 0, "{out}");
     let p = d.join("shop");
-    for f in ["lois/payments.law", "law.lock", "app.cell", "lib/shop.cell"] { assert!(p.join(f).exists(), "{f} missing: {out}"); }
+    for f in ["lois/orders.law", "lois/payments.law", "law.lock", "app.cell", "lib/shop.cell"] { assert!(p.join(f).exists(), "{f} missing: {out}"); }
     let (out, code) = soma(&p, &["check", "app.cell"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("All checks passed") && !out.contains("not stated"), "{out}");
@@ -96,11 +96,16 @@ fn init_law_writes_a_whole_project_under_a_law_and_it_holds() {
     assert_eq!(code, 0, "{out}");
     let (out, code) = soma(&p, &["law", "app.cell"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("4 rule(s): 1 monitored, 0 proved, 2 checked, 1 handled, 0 incomplete, 0 unserved; 0 without a test"), "{out}");
+    assert!(out.contains("5 rule(s): 1 monitored, 0 proved, 3 checked, 1 handled, 0 incomplete, 0 unserved; 0 without a test"), "{out}");
     let (out, _) = soma(&p, &["doctor", "--program", "app.cell"]);
-    assert!(out.contains("Nothing a skeleton usually states is missing") && out.contains("3 of those 3 have a test"), "{out}");
+    assert!(out.contains("Nothing a skeleton usually states is missing") && out.contains("4 of those 4 have a test"), "{out}");
+    // RFC 0008: the example is two modules, one using the other, and nothing is out of place
+    let (out, code) = soma(&p, &["law", ".", "--modules"]);
+    assert!(code == 0 && out.contains("uses: Orders") && out.contains("the laws: no defect."), "{out}");
+    let (out, _) = soma(&p, &["check", "app.cell"]);
+    assert!(out.contains("2 modules, 0 links outside the law, 0 re-entrant flows, 0 fallible listeners, 0 copies between modules"), "{out}");
     // without its law, the same program does not get the same last line
-    std::fs::write(p.join("soma.toml"), std::fs::read_to_string(p.join("soma.toml")).unwrap().replace("files = [\"lois/payments.law\"]", "files = []")).unwrap();
+    std::fs::write(p.join("soma.toml"), std::fs::read_to_string(p.join("soma.toml")).unwrap().replace("files = [\n    \"lois/orders.law\",\n    \"lois/payments.law\",\n]", "files = []")).unwrap();
     let (out, _) = soma(&p, &["verify", "app.cell", "--summary"]);
     assert!(!out.contains("under law.lock"), "{out}");
 }
@@ -324,6 +329,14 @@ fn many_rules_with_no_test_are_one_line_and_a_comment_that_restates_a_rule_is_sa
     assert!(out.contains("1 comment that restates a rule of the law"), "{out}");
     let (out, _) = soma(&d, &["doctor", "--program", "app.cell"]);
     assert!(out.contains("the comment of `Stock.move` restates \"T-1\""), "{out}");
+    // a sentence after the id that says HOW — it names a slot in backticks — is not a copy
+    let app = std::fs::read_to_string(d.join("app.cell")).unwrap();
+    let i = app.find("// T-1 :").expect("the fixture's comment");
+    let j = i + app[i..].find('\n').unwrap();
+    std::fs::write(d.join("app.cell"), format!("{}// T-1 : the guard reads `n` before `units` is written{}", &app[..i], &app[j..])).unwrap();
+    let (out, _) = soma(&d, &["doctor", "--program", "app.cell"]);
+    assert!(!out.contains("restates"), "{out}");
+    std::fs::write(d.join("app.cell"), &app).unwrap();
     let (out, _) = soma(&d, &["law", "app.cell", "--todo", "--no-run"]);
     assert!(out.matches("has no test").count() == 5, "{out}");
 }

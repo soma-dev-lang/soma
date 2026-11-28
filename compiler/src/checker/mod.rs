@@ -30,6 +30,7 @@ pub mod dead_code;
 pub mod guards;
 pub mod habits;
 pub mod law;
+pub mod modules;
 pub mod routes;
 pub mod cross_machine;
 pub mod runtime_section;
@@ -829,6 +830,9 @@ impl<'a> Checker<'a> {
             for (kind, message) in &loaded.formal_errors {
                 self.errors.push(CheckError::Static { kind, message: message.clone(), span: nowhere });
             }
+            for message in &loaded.warnings {
+                self.warnings.push(CheckWarning::LawWarning { message: message.clone(), span: nowhere });
+            }
             if let Some(message) = law::left_behind(&loaded, &dir) {
                 self.errors.push(CheckError::Static { kind: "law_unlocked", message, span: nowhere });
             }
@@ -839,6 +843,16 @@ impl<'a> Checker<'a> {
                 let mut untested: Vec<law::Issue> = Vec::new();
                 for issue in law::analyse(program, &loaded.laws, &law::tests_beside(&dir)).issues {
                     if issue.warning && issue.message.contains(" has no test: `cell test Name under") { untested.push(issue); continue; }
+                    // RFC 0008: what the next edition refuses
+                    if issue.warning && issue.message.ends_with(law::NEXT_EDITION) && self.edition().as_str() >= "2028" {
+                        self.errors.push(CheckError::Static { kind: issue.kind, message: issue.message.trim_end_matches(law::NEXT_EDITION).to_string(), span: issue.span });
+                        continue;
+                    }
+                    if issue.warning { self.warnings.push(CheckWarning::LawWarning { message: issue.message, span: issue.span }); }
+                    else { self.errors.push(CheckError::Static { kind: issue.kind, message: issue.message, span: issue.span }); }
+                }
+                // RFC 0008: the skeleton against the modules of the law
+                for issue in modules::analyse(program, &loaded).issues {
                     if issue.warning { self.warnings.push(CheckWarning::LawWarning { message: issue.message, span: issue.span }); }
                     else { self.errors.push(CheckError::Static { kind: issue.kind, message: issue.message, span: issue.span }); }
                 }

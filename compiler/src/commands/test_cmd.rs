@@ -81,6 +81,8 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
     let test_cells: Vec<&ast::CellDef> = program.cells.iter()
         .filter(|c| c.node.kind == ast::CellKind::Test)
         .map(|c| &c.node)
+        // RFC 0008: `soma test --module` runs the tests of one module — the names it wants
+        .filter(|c| std::env::var("SOMA_TEST_ONLY").map_or(true, |only| only.split(',').any(|n| n == c.name)))
         .collect();
 
     if test_cells.is_empty() {

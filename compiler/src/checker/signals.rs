@@ -287,6 +287,7 @@ mod tests {
             CellDef {
                 maps: vec![],
                 law_guards: vec![],
+                of: None,
                 kind: CellKind::Cell,
                 name: name.to_string(),
                 type_params: vec![],

@@ -1,0 +1,15 @@
+// The law of the shop's orders: what an order is, and when it is over.
+// It uses no other law: it is the bottom module.
+law Orders
+
+// `export`: other laws may name it. What is not exported is this law's alone.
+export entity Order "An order of the shop, named by its id."
+export state  closed(Order): Bool "The order is closed: nothing more happens on it."
+
+action Closing(o: Order) "The order is closed."
+
+rule "ORD-01" "An order is closed once"
+    about    Closing
+    source   "Terms of sale, §6"
+    owner    "sales"
+    requires Closing(o): not closed(o)

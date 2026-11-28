@@ -157,6 +157,19 @@ const ERROR_KINDS: &[(&str, &str)] = &[
     ("internal_reason", "an `internal` without its reason"),
     ("held_unknown", "a `held` that names a slot, a source or a holder that does not exist, or a holder that does not write the slot"),
     ("fidelity", "what `entry`, `internal` and `held` show on the frames: an internal signal nobody calls, a second path, a held slot that can go stale (reported as warnings)"),
+    // a module is a law (RFC 0008)
+    ("law_owned_twice", "a symbol of the law (entity, state, term, action) declared by two laws"),
+    ("law_uses_unknown", "`uses` of a law the project does not hold, or of itself"),
+    ("law_uses_cycle", "the laws use each other in a circle"),
+    ("law_not_visible", "a law names a symbol of a law it does not use directly, or one that law does not export"),
+    ("law_foreign_action", "a rule requires something of, or is about, the action of another law"),
+    ("module_missing", "a skeleton that does not say which law it realizes (`of Law`), in a project where another does"),
+    ("module_unknown", "`of` names no law of the project"),
+    ("module_maps_outside", "the `maps` of a state stands in a cell of another module than the law that owns the state"),
+    ("module_maps_reads", "a `maps` reads, outside its cell, something else than a query of its module or of a module its law uses"),
+    ("module_foreign_debt", "a signal realizes an action, a term or a rule of another law than its cell's"),
+    ("module_link", "a signal calls, or hears an event of, a module its law does not use"),
+    ("module_flow", "what the frames show between modules and nothing refuses: a re-entrant flow, a listener that can fail, a copy (reported as the warning W0020 law_warning)"),
 ];
 
 /// Warning classes (the `CheckWarning` variant, snake_case). APPEND ONLY.
