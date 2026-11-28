@@ -137,7 +137,7 @@ pub fn check_program(program: &Program) -> Vec<InterpolationIssue> {
                                 let var = var.clone();
                                 w.scoped(&[var], |w| w.walk_expr(body));
                             }
-                            Rule::MockHandler { name, reply, .. } => {
+                            Rule::MockHandler { name, reply, expects, .. } => {
                                 // `mock Email.send …` stubs Email's send only; a
                                 // mock naming nothing (`mock chrage`, `Nope.charge`)
                                 // never fires — the test then proves nothing
@@ -149,9 +149,22 @@ pub fn check_program(program: &Program) -> Vec<InterpolationIssue> {
                                         Some(format!("`mock {name}`: no handler or builtin named `{name}` — this mock would never fire"))
                                     } else { None },
                                 };
+                                // `mock Cell.h for (a, b)` with another number of
+                                // arguments than the handler takes fits no call
+                                let bad = bad.or_else(|| {
+                                    let args = expects.as_ref()?;
+                                    let (c, h) = name.split_once('.')?;
+                                    let takes: Vec<String> = index.arity.iter().filter(|((cc, hh), _)| cc == c && hh == h)
+                                        .map(|(_, (lo, hi))| if lo == hi { lo.to_string() } else { format!("{} to {}", lo, hi) }).collect();
+                                    let fits = index.arity.iter().any(|((cc, hh), (lo, hi))| cc == c && hh == h && *lo <= args.len() && args.len() <= *hi);
+                                    if takes.is_empty() || fits { None } else {
+                                        Some(format!("`mock {name} for (…)` lists {} argument{} and `{name}` takes {} — this mock fits no call, so it would never fire", args.len(), if args.len() == 1 { "" } else { "s" }, takes.join(" or ")))
+                                    }
+                                });
                                 if let Some(message) = bad {
                                     w.issues.push(InterpolationIssue { message, span: rule.span, warning: false, habit: false, kind: "mock_target" });
                                 }
+                                for e in expects.iter().flatten().flatten() { w.walk_expr(e); }
                                 w.walk_expr(reply)
                             }
                             Rule::MockThink { reply, .. } | Rule::MockApprove { reply } => w.walk_expr(reply),

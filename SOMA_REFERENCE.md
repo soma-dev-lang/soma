@@ -968,6 +968,11 @@ soma skeleton app.cell --freeze         # write skeleton.lock: every command tha
                                         #   machines, or a change to soma.toml's [verify] tables — and names the signal.
                                         #   The lock holds for any file of its directory; one that cannot be read is an error
 soma skeleton app.cell --amend          # accept a structural change on purpose (prints the difference)
+soma law      app.cell --graph [--json] # under several laws: what each depends on, an order of work, the cycles, the signals under no law
+soma skeleton app.cell --freeze --law lois/x.law   # freeze the skeletons of ONE law, after the laws it depends on (a cycle
+                                        #   together); the others stay open. It names what is frozen with them: the signals
+                                        #   of a law not frozen, those under no law. `--freeze` alone completes the lock
+soma check    app.cell --target native [--json]    # route by route, what a strict native build would compile and what stops it (a report)
 soma init --skeleton myapp              # a starter laid out this way, with one hole
 ```
 

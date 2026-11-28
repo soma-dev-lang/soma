@@ -109,6 +109,8 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
         for f in found { if std::fs::canonicalize(&f).ok() != std::fs::canonicalize(path).ok() { files.push(f); } }
     }
     let mut results: std::collections::BTreeMap<String, &'static str> = std::collections::BTreeMap::new();
+    // a failing test whose call the law refused: the rules the refusal named
+    let mut refused_first: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     // what the tests said of THIS program is kept: a table is read more often
     // than a program changes (the key: the program's fingerprint and the
     // text of every test file)
@@ -124,6 +126,8 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
     if let Some(c) = &cached {
         for t in &wanted {
             results.insert(t.clone(), match c["results"][t.as_str()].as_str() { Some("passes") => "passes", Some("fails") => "fails", _ => "not run" });
+            let named: Vec<String> = c["refused_first"][t.as_str()].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(|x| x.to_string())).collect();
+            if !named.is_empty() { refused_first.insert(t.clone(), named); }
         }
     }
     let known = cached.is_some();
@@ -142,15 +146,28 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
             // a test that fails anywhere fails
             let slot = results.entry(t.clone()).or_insert(verdict);
             if verdict == "fails" { *slot = "fails"; }
+            for r in mine.iter().filter(|r| r["status"] != "pass") {
+                // (the message quotes the refusal: quotes may be escaped once or twice)
+                let text = r.to_string().replace('\\', "");
+                if !text.contains("refused by the law") { continue; }
+                // `rule "ID" (` — as the refusal of a derived guard names each rule it breaks
+                for part in text.split("rule \"").skip(1) {
+                    if let Some(id) = part.split('"').next() {
+                        let list = refused_first.entry(t.clone()).or_default();
+                        if !list.iter().any(|x| x == id) { list.push(id.to_string()); }
+                    }
+                }
+            }
         }
     }
     if !known && !wanted.is_empty() {
         let _ = std::fs::create_dir_all(root.join(".soma_cache"));
-        let _ = std::fs::write(&cache_path, serde_json::json!({ "key": key, "results": results }).to_string());
+        let _ = std::fs::write(&cache_path, serde_json::json!({ "key": key, "results": results, "refused_first": refused_first }).to_string());
     }
     for s in report.rules.iter_mut() {
         for t in s.tests.clone() { s.results.insert(t.clone(), results.get(&t).copied().unwrap_or("not run")); }
     }
+    report.refused_first = refused_first;
     // the refutations the project keeps
     let Ok(entries) = std::fs::read_dir(root.join("refutations")) else { return };
     let mut traces: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "trace")).collect();

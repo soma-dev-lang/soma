@@ -314,7 +314,24 @@ soma law app.cell "SAN-02"    # one rule: its terms and their definitions, every
 soma law app.cell --json      # the same, for a program
 soma law app.cell --map       # the law and the program side by side: states and their maps, actions and their signals
 soma law app.cell --lock      # the owner of the law records it as reviewed (law.lock) — not you
+soma law app.cell --graph     # the laws together: what each depends on, an order of work, the cycles, the signals under no law
 ```
+
+With several laws, `--graph` says where to start. A law DEPENDS on another
+when one of its signals calls a signal of the other. The order of work puts
+a law after the laws it depends on; laws that depend on each other are a
+CYCLE and are worked — and frozen — together. The signals under no law are
+listed with the laws that call them: no rule is owed by them, so nothing
+holds them to one, and the last line of `soma check` counts them. `--json`:
+schema `soma.law.graph/1`. Then `soma skeleton app.cell --freeze --law
+lois/x.law` freezes one law at a time (see `soma docs skeleton`).
+
+A test under a rule in a sentence may fail WITHOUT reaching the body: a
+guard derived from a formal rule runs first and refuses the call. `soma law
+--todo` then says "fails, and not through the body: the law refuses its call
+first, for the rule "X"". Either the formal rule covers the sentence one —
+a question for the owner of the law — or the test needs a case the formal
+rule lets through.
 
 Status of a rule: `unserved`, `owed` (nothing serves it yet and the signals
 that realize its terms have no body), `incomplete` (a signal that realizes

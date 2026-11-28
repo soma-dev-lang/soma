@@ -78,7 +78,7 @@ fn the_last_line_says_what_was_not_judged() {
     assert_eq!(code, 0, "{out}");
     let last = out.lines().last().unwrap();
     // every number, zero included; what no tool judges first, what the frames show after
-    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law", "{out}");
+    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law, 0 signals that realize one rule, not a term", "{out}");
     // (`level` and `moved` serve, owe and are exempt from no rule)
     assert_eq!(v_none(&d), serde_json::json!(["Shelf.level", "Shelf.moved"]));
     let (out, _) = soma(&d, &["check", "app.cell", "--json"]);
@@ -588,7 +588,7 @@ fn the_graph_of_the_laws_gives_an_order_names_the_cycles_and_the_signals_under_n
     assert_eq!(v["cycles"].as_array().unwrap().len(), 1, "{out}");
     // …and the last line of check counts them
     let (out, _) = soma(&d, &["check", "app.cell"]);
-    assert!(out.lines().last().unwrap().ends_with("2 signals under no law"), "{out}");
+    assert!(out.lines().last().unwrap().ends_with("2 signals under no law, 0 signals that realize one rule, not a term"), "{out}");
 }
 
 #[test]
@@ -696,4 +696,30 @@ fn verify_says_which_terminal_state_a_liveness_proof_rests_on() {
     std::fs::write(d.join("app.cell"), app("        refunded -> voided\n")).unwrap();
     let (out, _) = soma(&d, &["verify", "app.cell"]);
     assert!(out.contains("liveness: every state can eventually reach a terminal state") && !out.contains("it rests on"), "{out}");
+}
+
+#[test]
+fn a_key_in_two_underscores_named_by_a_maps_and_written_from_a_parameter_is_said() {
+    let d = dir("reserved_key_from_law");
+    std::fs::write(d.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/pay.law\"]\n").unwrap();
+    std::fs::write(d.join("lois/pay.law"), "law Paying\n\nentity Plugin \"A payment plugin.\"\n\nstate external(Plugin): Bool \"The plugin is the external one.\"\n\naction Declaration(p: Plugin) \"A plugin is declared.\"\n\nrule \"P-1\" \"A plugin is declared before it is used\"\n    about Declaration\n").unwrap();
+    std::fs::write(d.join("app.cell"), "skeleton Plugins {\n    memory { plugins: Map<String, Bool> [persistent] }\n    maps external(g) = g == \"__EXTERNAL_PAYMENT__\" || (plugins.get(g) ?? false)\n    face {\n        // Declares a plugin.\n        signal declare(plugin: String) -> Int\n            writes plugins\n            realizes Declaration(plugin)\n    }\n}\nflesh Plugins {\n    on declare(plugin: String) {\n        under \"P-1\"\n        plugins.set(plugin, true)\n        return 1\n    }\n}\n").unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, _) = soma(&d, &["check", "app.cell"]);
+    assert!(out.contains("`plugins.set(plugin, …)`: `plugin` comes from the caller, and `maps external` of this cell names the key \"__EXTERNAL_PAYMENT__\""), "{out}");
+    // …and that is the call that fails
+    let (out, code) = soma(&d, &["run", "app.cell", "declare", "__EXTERNAL_PAYMENT__"]);
+    assert!(code != 0 && out.contains("reserved by the storage"), "{out}");
+}
+
+#[test]
+fn a_mock_with_its_arguments_and_no_for_is_told_the_form() {
+    let d = dir("mock_no_for");
+    std::fs::write(d.join("app.cell"), "cell A {\n    on f(x: String) { return 1 }\n}\ncell test T {\n    rules {\n        mock A.f(\"a\") 100\n        assert A.f(\"a\") == 100\n    }\n}\n").unwrap();
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("is written `mock A.f for (…) reply`"), "{out}");
+    // the old reply in parentheses is what it was
+    std::fs::write(d.join("app.cell"), "cell A {\n    on f(x: String) { return 1 }\n}\ncell test T {\n    rules {\n        mock A.f (100)\n        assert A.f(\"a\") == 100\n    }\n}\n").unwrap();
+    let (out, code) = soma(&d, &["test", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
 }

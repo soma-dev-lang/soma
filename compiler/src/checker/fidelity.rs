@@ -47,6 +47,9 @@ pub struct NotJudged {
     /// any law: nobody owes them anything, so nothing holds them to a rule.
     /// `None`: the program is under no law, or this is the perimeter of one.
     pub under_no_law: Option<Vec<String>>,
+    /// signals that say `realizes "ID"`: they owe ONE rule, and the rules
+    /// they do not name are nobody's to check (RFC 0007). `None`: no law.
+    pub one_rule: Option<Vec<String>>,
     /// for each second path, the parameters it is one for: (`Cell.signal`, [`name: Entity`])
     pub second_path_params: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -145,6 +148,8 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
         }
         out.under_no_law = Some(skeletons.iter().flat_map(|sk| sk.bones.iter().filter(|b| b.in_face).map(move |b| format!("{}.{}", sk.cell.name, b.name)))
             .filter(|who| !claimed.contains(who)).collect());
+        out.one_rule = Some(skeletons.iter().flat_map(|sk| sk.bones.iter().filter(|b| b.frame.realizes.iter().any(|t| t.starts_with('"')))
+            .map(move |b| format!("{}.{}", sk.cell.name, b.name))).collect());
     }
     // second paths: only where a signal says `entry`
     if skeletons.iter().any(|sk| sk.bones.iter().any(|b| b.frame.entry)) {
@@ -285,6 +290,7 @@ pub fn restrict(n: &NotJudged, sentence_rules: usize, signals: &BTreeSet<String>
         second_paths: n.second_paths.as_ref().map(of),
         stale_held: n.stale_held.as_ref().map(of),
         under_no_law: None,
+        one_rule: n.one_rule.as_ref().map(of),
         second_path_params: n.second_path_params.iter().filter(|(w, _)| signals.contains(*w)).map(|(w, p)| (w.clone(), p.clone())).collect(),
     }
 }
@@ -311,6 +317,7 @@ pub fn line(n: &NotJudged) -> String {
         + &match &n.second_paths { Some(p) => format!(", {}", count(p.len(), "second path", "second paths")), None => ", second paths not computed (no signal says entry)".to_string() }
         + &match &n.stale_held { Some(p) => format!(", {}", count(p.len(), "held state that can go stale", "held states that can go stale")), None => ", held states not computed (no slot says held)".to_string() }
         + &match &n.under_no_law { Some(p) => format!(", {}", count(p.len(), "signal under no law", "signals under no law")), None => String::new() }
+        + &match &n.one_rule { Some(p) => format!(", {}", count(p.len(), "signal that realizes one rule, not a term", "signals that realize one rule, not a term")), None => String::new() }
 }
 
 pub fn json(n: &NotJudged) -> serde_json::Value {
@@ -324,5 +331,6 @@ pub fn json(n: &NotJudged) -> serde_json::Value {
         "second_paths": n.second_paths,
         "held_states_that_can_go_stale": n.stale_held,
         "signals_under_no_law": n.under_no_law,
+        "signals_realizing_one_rule": n.one_rule,
     })
 }

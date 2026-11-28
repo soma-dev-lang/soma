@@ -31,7 +31,8 @@ A law states, in this order:
 
 Keep a term narrow: a term `about` which many rules speak makes every
 signal that realizes it owe all of them. If signals end up owing rules that
-do not concern them, split the term — do not exempt signal by signal.
+do not concern them, split the term — do not exempt signal by signal. (A
+signal may also say `realizes "ID"`: it then owes that one rule.)
 
 Every rule has a test that shows a case it refuses. `soma law app.cell`
 is the table: where each rule is served and how, its tests, and — in

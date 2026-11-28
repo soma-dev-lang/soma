@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 4.1.0 (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 4.1.1 (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -937,6 +937,13 @@ toolchain holds a program to what was written, not to what was meant. So:
   rules that guard it, a `held` slot that can go stale. On that project it
   would have caught a fifth to a quarter of the gaps. The rest needs a
   reader;
+- 4.1 names more of what nobody checks: the signals under NO law, those
+  that chose ONE rule with `realizes "ID"` (the rules they do not name are
+  nobody's), and — on the line of `verify` that passes — the terminal state
+  a liveness proof rests on (`it rests on `failed` alone for 6 states`): a
+  proof that holds only through an error state passes all the same;
+- a simulated neighbour judges nothing unless it says what it is called
+  with: `mock Cell.h for ("acct-1", _) reply` refuses another call;
 - **have it reread by someone who did not write it**, rule by rule, with
   the instruction to look for the gap. A report is not a proof;
 - work **one law at a time** (`--law lois/x.law` on every command): a
@@ -1257,6 +1264,15 @@ What a `[native]` handler may use — nothing else:
 - one FFI call costs ~2 µs: make the LOOP native, not just the per-element
   kernel (10^7 sibling calls inside a native loop: 20 ms; 2·10^6 calls from
   an interpreted loop: 3.5 s).
+What would a whole program need to run without the interpreter? `soma check
+app.cell --target native` answers route by route: a route is served natively
+only if EVERY handler it reaches compiles, so for each route it lists the
+handlers reached and, for one that does not compile, the path of calls to it
+and the first construct that stops it. Exit 1 when a route does not compile;
+`--json`: schema `soma.native.report/1`. It is a report: `soma build` still
+compiles the `[native]` handlers only, and the interpreter serves the rest.
+`docs/CALCULATION.md` is the table of what both engines answer, rule by rule
+(integers past 64 bits, division, conversion), measured by a tool.
 Not available natively: maps/lists/records, think(), memory slots, `try`,
 `match`, string interpolation — call an interpreted handler for those. The
 buffer / hashmap / strbuf primitives exist ONLY in `[native]` handlers
@@ -1860,7 +1876,24 @@ soma law app.cell "SAN-02"    # one rule: its terms and their definitions, every
 soma law app.cell --json      # the same, for a program
 soma law app.cell --map       # the law and the program side by side: states and their maps, actions and their signals
 soma law app.cell --lock      # the owner of the law records it as reviewed (law.lock) — not you
+soma law app.cell --graph     # the laws together: what each depends on, an order of work, the cycles, the signals under no law
 ```
+
+With several laws, `--graph` says where to start. A law DEPENDS on another
+when one of its signals calls a signal of the other. The order of work puts
+a law after the laws it depends on; laws that depend on each other are a
+CYCLE and are worked — and frozen — together. The signals under no law are
+listed with the laws that call them: no rule is owed by them, so nothing
+holds them to one, and the last line of `soma check` counts them. `--json`:
+schema `soma.law.graph/1`. Then `soma skeleton app.cell --freeze --law
+lois/x.law` freezes one law at a time (see `soma docs skeleton`).
+
+A test under a rule in a sentence may fail WITHOUT reaching the body: a
+guard derived from a formal rule runs first and refuses the call. `soma law
+--todo` then says "fails, and not through the body: the law refuses its call
+first, for the rule "X"". Either the formal rule covers the sentence one —
+a question for the owner of the law — or the test needs a case the formal
+rule lets through.
 
 Status of a rule: `unserved`, `owed` (nothing serves it yet and the signals
 that realize its terms have no body), `incomplete` (a signal that realizes
@@ -2047,6 +2080,13 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 4.1.1: what 4.1.0 left out. A test under a rule in a sentence that
+fails because the law refuses its call first, for a formal rule, is said not
+to reach the body (`soma law --todo`, `soma next`). The last line of check
+counts the signals that say `realizes "ID"`. `soma check` warns of a key in
+`__` that a `maps` names and a caller passes, sees a `mock … for (…)` whose
+arguments fit no call, and tells the form to a mock written without `for`.
 
 Soma 4.1.0: the laws of a program seen together, and four judgments the
 tools could not make. `soma law app.cell --graph`: what each law depends on,
@@ -3678,6 +3718,11 @@ mock http_get [1, 2]       // two calls: the first gets 1, the second 2
 mock http_get [[1, 2]]     // one call gets the list [1, 2]
 ```
 `soma test` notes a scripted reply that no call consumed.
+A mock of a handler may say what call it answers: `mock Cell.h for ("a", _) v`
+(`_`: any value). A call takes the first waiting answer whose arguments fit;
+when none fits, the call fails with kind `mock`. Without `for` a mock answers
+ANY call — it hides what the caller passed: write it last, or not at all
+when the test is about a junction between two cells.
 
 ## 18. An invariant between two slots defaults both sides
 

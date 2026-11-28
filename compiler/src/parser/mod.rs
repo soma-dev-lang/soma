@@ -1893,6 +1893,27 @@ impl Parser {
                         self.expect(Token::RParen)?;
                         expects = Some(args);
                     }
+                    // `mock Cell.h("a") 120`: the arguments without `for` — the
+                    // parenthesis would be read as the reply, and the reply as an error
+                    if expects.is_none() && self.check(&Token::LParen) {
+                        let (mut depth, mut k) = (0usize, 0usize);
+                        loop {
+                            match self.peek_at(k) {
+                                Token::LParen => depth += 1,
+                                Token::RParen => { depth -= 1; if depth == 0 { break; } }
+                                Token::Eof => break,
+                                _ => {}
+                            }
+                            k += 1;
+                            if k > 4096 { break; }
+                        }
+                        if depth == 0 && matches!(self.peek_at(k + 1), Token::IntLit(_) | Token::FloatLit(_) | Token::StringLit(_) | Token::True | Token::False) {
+                            return Err(ParseError::FixIt {
+                                message: format!("a mock that says what it is called with is written `mock {name} for (…) reply` — `for` before the parenthesis (without it, `(…)` is read as the reply)"),
+                                span: self.peek_span(),
+                            });
+                        }
+                    }
                     let is_error = matches!(self.peek(), Token::Ident(s) if s == "error");
                     if is_error { self.advance(); }
                     let reply = self.parse_expr()?;

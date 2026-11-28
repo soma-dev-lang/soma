@@ -3,6 +3,13 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 4.1.1: what 4.1.0 left out. A test under a rule in a sentence that
+fails because the law refuses its call first, for a formal rule, is said not
+to reach the body (`soma law --todo`, `soma next`). The last line of check
+counts the signals that say `realizes "ID"`. `soma check` warns of a key in
+`__` that a `maps` names and a caller passes, sees a `mock … for (…)` whose
+arguments fit no call, and tells the form to a mock written without `for`.
+
 Soma 4.1.0: the laws of a program seen together, and four judgments the
 tools could not make. `soma law app.cell --graph`: what each law depends on,
 an order of work, the cycles, the signals under no law. `soma skeleton

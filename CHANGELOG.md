@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.1.1 — 2026-11-28
+
+What 4.1.0 left out, and two points of the field agent after it replayed 4.1.0 on its benches. Validation: 1,253 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,047 `.cell` files of the repository give the same verdict as with 4.1.0. The guides say what 4.1 added (`soma docs law`, `method`, `native`, the reference).
+
+- **A test refused first by another rule is said not to reach the body.** A test under a rule in a sentence that fails because the law refuses its call for a FORMAL rule (a derived guard runs before any body) is named as such by `soma law --todo`, `--json` and `soma next`: on that case nothing the body does can serve the rule — either the formal rule covers it (a question for the owner), or the test needs a case the formal rule lets through. Before, it read "fails — `soma test` shows the assertion".
+- **The last line of `soma check` counts the signals that realize one rule** (`N signals that realize one rule, not a term`; `signals_realizing_one_rule` in JSON): with `realizes "ID"`, a rule a signal does not name is nobody's to check — so they are counted.
+- **`soma check` sees a mock whose arguments fit no call**: `mock Cell.h for (a)` when `h` takes two parameters was only seen when the test ran.
+- **A mock written `mock Cell.h("a") 120`, without `for`, is told the form** instead of "found number".
+- **A key in `__` that the law names and a caller passes.** `soma check` warns of `slot.set(param, …)` when a `maps` of the cell that reads that slot compares against a literal in `__`: the law itself says that value is passed, and the storage refuses it. On the field project's copy it names the one write that failed at run time. A `maps` that only compares (`g == "__X"`) and reads no slot says nothing.
+
 ## 4.1.0 — 2026-11-28
 
 The laws of a program seen together, and judgments the tools could not make — asked by the agent of the field project after 4.0. Validation: 1,250 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,047 `.cell` files of the repository give the same verdict as with 4.0.1.

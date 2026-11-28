@@ -245,6 +245,15 @@ fn a_signal_that_realizes_one_rule_owes_that_rule_only() {
     std::fs::write(d.join("app.cell"), desk("realizes \"D-9\"", "")).unwrap();
     let (out, code) = soma(&d, &["check", "app.cell"]);
     assert!(code != 0 && out.contains("realizes the rule \"D-9\", a rule no law of the program declares"), "{out}");
+    // the last line of check counts the signals that chose one rule (under a law of that one rule, so that it passes)
+    let one = dir("one_rule_counted");
+    std::fs::write(one.join("soma.toml"), "[package]\nname = \"essai\"\n\n[law]\nfiles = [\"lois/desk.law\"]\n").unwrap();
+    std::fs::write(one.join("lois/desk.law"), "law Desk\n\nterm Change \"A change of an order.\"\n\nrule \"D-1\" \"A change is written in the journal\"\n    about Change\n").unwrap();
+    std::fs::write(one.join("app.cell"), desk("realizes \"D-1\"", "under \"D-1\"")).unwrap();
+    soma(&one, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&one, &["check", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.lines().last().unwrap().ends_with("1 signal that realizes one rule, not a term"), "{out}");
     // the formatter keeps the clause
     std::fs::write(d.join("app.cell"), desk("realizes \"D-1\"", "under \"D-1\"")).unwrap();
     soma(&d, &["fmt", "app.cell"]);
@@ -266,10 +275,10 @@ fn a_mock_that_says_its_arguments_refuses_another_call() {
     std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\", \"2026-02-28\") 120\n        assert Pay.due(\"acct-1\") == 120")).unwrap();
     let (out, code) = soma(&d, &["test", "app.cell"]);
     assert!(code != 0 && out.contains("Invoices.balance was mocked for (\"acct-1\", \"2026-02-28\") and was called with (\"acct-1\", \"2026-01-31\")"), "{out}");
-    // another number of arguments is another call
+    // another number of arguments fits no call: `check` says it before any test runs
     std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-1\") 120\n        assert Pay.due(\"acct-1\") == 120")).unwrap();
-    let (out, code) = soma(&d, &["test", "app.cell"]);
-    assert!(code != 0 && out.contains("was mocked for (\"acct-1\") and was called with"), "{out}");
+    let (out, code) = soma(&d, &["check", "app.cell"]);
+    assert!(code != 0 && out.contains("`mock Invoices.balance for (…)` lists 1 argument and `Invoices.balance` takes 2 — this mock fits no call"), "{out}");
     // two answers of the same signal: the one whose arguments fit the call is taken, whatever the order
     std::fs::write(d.join("app.cell"), app("        mock Invoices.balance for (\"acct-2\", _) 20\n        mock Invoices.balance for (\"acct-1\", _) 10\n        assert Pay.due(\"acct-1\") == 10\n        assert Pay.due(\"acct-2\") == 20")).unwrap();
     let (out, code) = soma(&d, &["test", "app.cell"]);
@@ -298,4 +307,42 @@ fn a_refusal_under_a_rule_names_the_rule() {
     // a refusal under no rule says what it said
     let (out, _) = soma(&d, &["run", "app.cell", "plain", "0"]);
     assert!(out.contains("Negative: n is positive") && !out.contains("rule \""), "{out}");
+}
+
+// ── a formal rule that covers a rule in a sentence ───────────────────
+
+#[test]
+fn a_test_refused_first_by_another_rule_is_said_not_to_reach_the_body() {
+    let d = dir("covered_rule");
+    std::fs::write(d.join("soma.toml"), TOML).unwrap();
+    std::fs::write(d.join("lois/billing.law"), format!("{LAW}\nrule \"B-01b\" \"A line that does not exist is reported as missing\"\n    about    Removal\n")).unwrap();
+    let flesh = r#"
+flesh Invoices {
+    on is_system(l: String) { return credits.get(l) ?? false }
+    on remove(l: String, n: Int) {
+        require lines.get(l) != () else Missing "no such line" under "B-01b"
+        lines.set(l, (lines.get(l) ?? 0) - n)
+        return 1
+    }
+    on adjust(l: String, n: Int) {
+        under "B-04"
+        journal.set(l, "adjusted")
+        return 1
+    }
+    on close(l: String) { return "closed" }
+}
+cell test MissingLine under "B-01b" {
+    rules {
+        assert_fails Invoices.remove("nowhere", 1) matching "Missing"
+    }
+}
+"#;
+    std::fs::write(d.join("app.cell"), app(MEMORY, flesh)).unwrap();
+    soma(&d, &["law", "app.cell", "--lock"]);
+    let (out, code) = soma(&d, &["law", "app.cell", "--todo"]);
+    assert!(code != 0, "{out}");
+    assert!(out.contains("the test `MissingLine` under the rule \"B-01b\"") && out.contains("fails, and not through the body: the law refuses its call first, for the rule \"B-01\""), "{out}");
+    // …and it is said again from what was kept of the run
+    let (out, _) = soma(&d, &["law", "app.cell", "--todo"]);
+    assert!(out.contains("the law refuses its call first, for the rule \"B-01\""), "{out}");
 }

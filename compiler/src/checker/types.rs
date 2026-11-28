@@ -348,7 +348,7 @@ impl<'a> Program2<'a> {
                     let mut cx = Cx {
                         p: self, cell: &cell.name, slots: &empty, slot_keys: &empty, scopes: vec![HashMap::new()],
                         reassigned: HashSet::new(), index_set: HashSet::new(), in_try: 0, out: &mut out,
-                        handler: "", ret: None,
+                        handler: "", ret: None, reserved: &[], params: Vec::new(),
                     };
                     let mut idents: HashSet<String> = HashSet::new();
                     if let Expr::Ident(n) = &inv.node { idents.insert(n.clone()); }
@@ -383,6 +383,15 @@ impl<'a> Program2<'a> {
                 }
             }
         }
+        // the keys in `__` a `maps` of this cell compares against: the law
+        // names them, so a caller will pass them
+        let mut reserved: Vec<(String, String, String)> = Vec::new();
+        for m in &cell.maps {
+            let text = format!("{:?}", m.node.expr.node);
+            for part in text.split("String(\"__").skip(1) {
+                if let Some(rest) = part.split('"').next() { reserved.push((format!("__{}", rest), m.node.state.clone(), text.clone())); }
+            }
+        }
         for s in &cell.sections {
             let (body, params, name): (&[Spanned<Statement>], &[Param], Option<&str>) = match &s.node {
                 Section::OnSignal(h) => (&h.body, &h.params, Some(&h.signal_name)),
@@ -408,6 +417,7 @@ impl<'a> Program2<'a> {
                 p: self, cell: &cell.name, slots: &slots, slot_keys: &slot_keys, scopes: vec![HashMap::new()],
                 reassigned, index_set, in_try: 0, out: &mut out,
                 handler: name.unwrap_or(""), ret,
+                reserved: &reserved, params: params.iter().map(|q| q.name.clone()).collect(),
             };
             for q in params {
                 let t = self.ty(&q.ty.node);
@@ -517,6 +527,11 @@ struct Cx<'a, 'b> {
     out: &'a mut Vec<TypeIssue>,
     handler: &'a str,
     ret: Option<(Ty, String)>,
+    /// keys in `__` that a `maps` of the cell names, and the text of that
+    /// `maps` (the slots it reads are keyed by the same thing): (the key, the state, its expression)
+    reserved: &'a [(String, String, String)],
+    /// the parameters of the handler being checked
+    params: Vec<String>,
 }
 
 /// "an Int", "a String".
@@ -743,6 +758,20 @@ impl<'a, 'b> Cx<'a, 'b> {
                 if let Some((is, fix)) = self.nominal_fit(k, got, &kt) {
                     let msg = format!("`{target}.{method}({}{})`: the key is {is} and the keys of `{target}` are {} — {fix}", render_expr(&k.node), if args.len() > 1 { ", …" } else { "" }, kt.name());
                     self.nominal_issue(k.span, msg);
+                }
+            }
+        }
+        // a key that comes from a caller, in a cell whose `maps` names a key in
+        // `__`: the law itself says that value is passed, and the storage refuses it
+        if matches!(method, "set" | "put") && args.len() == 2 && self.slots.contains_key(target) && !self.reserved.is_empty() {
+            if let Some(k) = args.first() {
+                if let Expr::Ident(name) = &k.node {
+                    // (only a slot that `maps` reads: it is keyed by what the `__` key is compared with)
+                    let named = self.reserved.iter().find(|(_, _, text)| text.contains(&format!("\"{}\"", target)));
+                    if let (true, Some((key, state, _))) = (self.params.contains(name), named) {
+                        self.out.push(TypeIssue { join: None, advisory: true, kind: "type_mismatch", span: k.span, message: format!(
+                            "`{target}.{method}({name}, …)`: `{name}` comes from the caller, and `maps {state}` of this cell names the key \"{key}\" — keys starting with `__` are kept by the storage, so the write fails (kind `type`) when that value is passed. Map it to a key of your own before it reaches the slot") });
+                    }
                 }
             }
         }

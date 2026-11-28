@@ -64,6 +64,15 @@ What a `[native]` handler may use — nothing else:
 - one FFI call costs ~2 µs: make the LOOP native, not just the per-element
   kernel (10^7 sibling calls inside a native loop: 20 ms; 2·10^6 calls from
   an interpreted loop: 3.5 s).
+What would a whole program need to run without the interpreter? `soma check
+app.cell --target native` answers route by route: a route is served natively
+only if EVERY handler it reaches compiles, so for each route it lists the
+handlers reached and, for one that does not compile, the path of calls to it
+and the first construct that stops it. Exit 1 when a route does not compile;
+`--json`: schema `soma.native.report/1`. It is a report: `soma build` still
+compiles the `[native]` handlers only, and the interpreter serves the rest.
+`docs/CALCULATION.md` is the table of what both engines answer, rule by rule
+(integers past 64 bits, division, conversion), measured by a tool.
 Not available natively: maps/lists/records, think(), memory slots, `try`,
 `match`, string interpolation — call an interpreted handler for those. The
 buffer / hashmap / strbuf primitives exist ONLY in `[native]` handlers

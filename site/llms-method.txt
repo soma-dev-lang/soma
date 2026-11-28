@@ -179,6 +179,13 @@ toolchain holds a program to what was written, not to what was meant. So:
   rules that guard it, a `held` slot that can go stale. On that project it
   would have caught a fifth to a quarter of the gaps. The rest needs a
   reader;
+- 4.1 names more of what nobody checks: the signals under NO law, those
+  that chose ONE rule with `realizes "ID"` (the rules they do not name are
+  nobody's), and — on the line of `verify` that passes — the terminal state
+  a liveness proof rests on (`it rests on `failed` alone for 6 states`): a
+  proof that holds only through an error state passes all the same;
+- a simulated neighbour judges nothing unless it says what it is called
+  with: `mock Cell.h for ("acct-1", _) reply` refuses another call;
 - **have it reread by someone who did not write it**, rule by rule, with
   the instruction to look for the gap. A report is not a proof;
 - work **one law at a time** (`--law lois/x.law` on every command): a

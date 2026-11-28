@@ -866,6 +866,9 @@ pub struct Report {
     /// `require` statements of the program, and how many serve a rule
     pub requires: usize,
     pub requires_under: usize,
+    /// a failing test whose call the law refused first, for another rule:
+    /// test -> the rule(s) the refusal named (set by `soma law`, which runs them)
+    pub refused_first: BTreeMap<String, Vec<String>>,
 }
 
 struct CellView<'a> {
@@ -1822,7 +1825,16 @@ pub fn evidence_lines(report: &Report) -> Vec<String> {
             out.push(format!("the rule \"{}\" ({}) is refuted by {} — {} — correct the body the trace goes through (`soma refute <file> --trace {}` replays it)", s.rule.id, s.rule.text, trace, what, trace));
         }
         for (test, result) in &s.results {
-            if *result == "fails" { out.push(format!("the test `{}` under the rule \"{}\" ({}) fails — `soma test` shows the assertion", test, s.rule.id, s.rule.text)); }
+            if *result != "fails" { continue; }
+            // the law refused the call first, for ANOTHER rule: the body under
+            // this rule was never reached — one rule covers the other on that case
+            let first: Vec<&String> = report.refused_first.get(test).into_iter().flatten().filter(|id| **id != s.rule.id).collect();
+            if !first.is_empty() && s.rule.requires.is_none() && s.rule.always.is_none() {
+                out.push(format!("the test `{}` under the rule \"{}\" ({}) fails, and not through the body: the law refuses its call first, for the rule{} {} — a guard derived from a formal rule runs before any body, so on that case nothing the body does can serve \"{}\". Either the formal rule covers this one (a question for the owner of the law), or the test needs a case the formal rule lets through",
+                    test, s.rule.id, s.rule.text, if first.len() == 1 { "" } else { "s" }, first.iter().map(|id| format!("\"{}\"", id)).collect::<Vec<_>>().join(", "), s.rule.id));
+            } else {
+                out.push(format!("the test `{}` under the rule \"{}\" ({}) fails — `soma test` shows the assertion", test, s.rule.id, s.rule.text));
+            }
         }
     }
     out

@@ -280,6 +280,11 @@ mock http_get [1, 2]       // two calls: the first gets 1, the second 2
 mock http_get [[1, 2]]     // one call gets the list [1, 2]
 ```
 `soma test` notes a scripted reply that no call consumed.
+A mock of a handler may say what call it answers: `mock Cell.h for ("a", _) v`
+(`_`: any value). A call takes the first waiting answer whose arguments fit;
+when none fits, the call fails with kind `mock`. Without `for` a mock answers
+ANY call — it hides what the caller passed: write it last, or not at all
+when the test is about a junction between two cells.
 
 ## 18. An invariant between two slots defaults both sides
 
