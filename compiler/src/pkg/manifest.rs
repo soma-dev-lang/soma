@@ -91,6 +91,13 @@ pub struct AgentConfig {
     /// Mock mode: "echo", "fixed:response text" (for testing)
     #[serde(default)]
     pub mock: String,
+    /// RFC 0009: the budget of each shaped output, in estimated tokens
+    /// (`budget = { next = 200, brief = 3000 }`)
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub budget: HashMap<String, usize>,
+    /// RFC 0009: `journal = false` turns `.soma/journal.jsonl` off
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal: Option<bool>,
     /// V1.6: capabilities this model is known to satisfy.
     /// Examples: "json_mode", "tools", "vision", "long_context", "structured_output".
     /// `soma check` refuses to build if a `think(..., map("requires", [...]))`
@@ -110,6 +117,8 @@ fn default_retries() -> usize { 3 }
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
+            budget: HashMap::new(),
+            journal: None,
             provider: String::new(),
             model: String::new(),
             url: String::new(),

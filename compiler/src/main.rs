@@ -6,6 +6,9 @@ mod checker;
 mod codegen;
 mod commands;
 mod external;
+mod front;
+mod mcp;
+mod shape;
 mod interpreter;
 mod lexer;
 mod parser;
@@ -208,6 +211,35 @@ enum Commands {
         file: PathBuf,
         /// The law, by its name (`law Name`) or its file
         name: String,
+        /// Output as JSON (for agents)
+        #[arg(long)]
+        json: bool,
+    },
+    /// The page of one rule for a reader who wrote nothing, and where that reader's verdict is kept
+    /// (`reviews/`): the compiler does not judge fidelity, it keeps the accounts of those who do
+    Review {
+        /// Path to the .cell source file
+        file: PathBuf,
+        /// The rule, by its identifier (`"SAN-02"`). Without it: the count by verdict, and what was never read
+        rule: Option<String>,
+        /// Your verdict on what you read: faithful, gap, doubtful or law-defect
+        #[arg(long)]
+        verdict: Option<String>,
+        /// What you read that makes you say so
+        #[arg(long)]
+        because: Option<String>,
+        /// For a gap: which piece of the rule (its number on the page)
+        #[arg(long)]
+        piece: Option<usize>,
+        /// For a gap: the signal where the piece is not served
+        #[arg(long)]
+        signal: Option<String>,
+        /// For a gap: the words of the skeleton you rely on
+        #[arg(long)]
+        quote: Option<String>,
+        /// For a gap: a concrete case the rule forbids and the program allows
+        #[arg(long)]
+        case: Option<String>,
         /// Output as JSON (for agents)
         #[arg(long)]
         json: bool,
@@ -422,6 +454,9 @@ enum Commands {
         /// In a project that exists: write only what a coding agent is handed — the block in AGENTS.md, the skill, the hook that checks after every edit
         #[arg(long)]
         agent: bool,
+        /// With `--agent`: the role the agent of this project works in (loi, squelette, chair, relecteur, refutateur) — written to `.soma/role`, and the block and the skill are that role's
+        #[arg(long)]
+        role: Option<String>,
     },
     /// Is this project's agent setup this binary's? The edition, the AGENTS.md block, the skill, the hook — each gap with the command that closes it
     Doctor {
@@ -654,7 +689,8 @@ fn main_inner() {
     if std::env::args().any(|a| a == "--json") {
         commands::JSON_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let cli = Cli::parse();
+    // RFC 0009: the role, the program when no file is given, the folded names
+    let cli = Cli::parse_from(front::enter(std::env::args().collect()));
 
     let mut registry = Registry::new();
     let stdlib_path = cli.stdlib.clone().unwrap_or_else(commands::find_stdlib);
@@ -779,7 +815,7 @@ fn main_inner() {
             commands::test_cmd::cmd_test(&file, json, &mut registry)
         }
         Commands::Replay { file, log, at, live } => commands::replay::cmd_replay(&file, log.as_ref(), at.as_deref(), live, &mut registry),
-        Commands::Init { name, agent: true, .. } => commands::agent_setup::cmd_init_agent(std::path::Path::new(name.as_deref().unwrap_or("."))),
+        Commands::Init { name, agent: true, role, .. } => commands::agent_setup::cmd_init_agent(std::path::Path::new(name.as_deref().unwrap_or(".")), role.as_deref()),
         Commands::Init { name, skeleton, law, .. } => commands::init::cmd_init(name.as_deref(), skeleton, law),
         Commands::Doctor { program: Some(file), json, law, .. } => commands::mirror::cmd_mirror(&file, json, law.as_deref()),
         Commands::Doctor { dir, json, .. } => commands::agent_setup::cmd_doctor(&dir.unwrap_or_else(|| PathBuf::from(".")), json),
@@ -811,6 +847,7 @@ fn main_inner() {
         Commands::Migrate { modules: Some(project), json, .. } => commands::modules::cmd_migrate(&project, json),
         Commands::Migrate { from: Some(from), to: Some(to), .. } => commands::provider::cmd_migrate(&from, &to),
         Commands::Migrate { .. } => { eprintln!("error: `soma migrate --modules [project]` proposes the modules of a project; `soma migrate --from <provider> --to <provider>` moves data"); std::process::exit(4) }
+        Commands::Review { file, rule, verdict, because, piece, signal, quote, case, json } => commands::review::cmd_review(&file, rule.as_deref(), verdict.as_deref(), because.as_deref(), piece, signal.as_deref(), quote.as_deref(), case.as_deref(), json),
         Commands::Module { file, name, json } => commands::modules::cmd_module(&file, &name, json),
         Commands::Props => commands::props::cmd_props(&registry),
         Commands::Verify { files, json, strict, summary, properties, attest, check_attestation, law } => {

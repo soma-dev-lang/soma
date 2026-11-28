@@ -25,12 +25,36 @@ const HOOK_COMMAND: &str = "soma hook --help >/dev/null 2>&1 || exit 0; soma hoo
 const UPDATE: &str = "curl -fsSL https://soma-lang.dev/install.sh | sh";
 const INSTALL: &str = "soma init --agent";
 
+thread_local! {
+    /// RFC 0009: the role this project gives its agent (`.soma/role`), while its files are written or compared
+    static ROLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The role a project gives its agent: the line of `.soma/role`.
+pub fn role_of(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(".soma").join("role")).ok().map(|t| t.trim().to_string()).filter(|r| crate::front::ROLES.contains(&r.as_str()))
+}
+
+/// What an agent in a role is handed ahead: its role, its commands, what it
+/// does not touch, and ONE instruction of method (RFC 0009: 2 KB at most).
+pub fn role_text(role: &str) -> String {
+    let (writes, not, mine) = crate::front::role_card(role);
+    let mut out = format!("# Soma — you work in role \"{}\"\n\nYou write {}.\nYou do not touch {}. If one of them is in your way, stop and say so.\n\nYour commands — the binary refuses the others:\n\n```\n", role, writes, not);
+    for c in mine { out.push_str(&format!("soma {:<9} # {}\n", c, crate::front::AGENT.iter().find(|(n, _)| n == c).map(|(_, q)| *q).unwrap_or(""))); }
+    out.push_str("```\n\nOne instruction: run `soma next`, then do what it says. Every output starts with its verdict and ends with\n`next:` — the exact command to run, or `stop` and who the rest waits for. When it says `stop`, report that\nline and wait: do not look for other work. The program is found from soma.toml: no file to name.\n\n`soma docs` is the page of your role; `soma docs --find <word>` before you say the language cannot do\nsomething. Exit codes: 0 done, 1 a defect you wrote, 2 usage or outside your role, 3 stop.\n");
+    out
+}
+
 fn block() -> String {
-    format!("{}{} -->\n{}\n{}\n", BLOCK_OPEN, VERSION, AGENTS_MD.trim_end(), BLOCK_CLOSE)
+    let body = ROLE.with(|r| r.borrow().clone()).map(|r| role_text(&r)).unwrap_or_else(|| AGENTS_MD.to_string());
+    format!("{}{} -->\n{}\n{}\n", BLOCK_OPEN, VERSION, body.trim_end(), BLOCK_CLOSE)
 }
 
 fn skill() -> String {
-    format!("{}\n\n{}{} -->\n", SKILL.trim_end(), SKILL_MARK, VERSION)
+    match ROLE.with(|r| r.borrow().clone()) {
+        Some(r) => format!("---\nname: soma\ndescription: Work on this Soma project in role \"{}\" — run `soma next` and do what it says.\n---\n\n{}\n\n{}{} -->\n", r, role_text(&r).trim_end(), SKILL_MARK, VERSION),
+        None => format!("{}\n\n{}{} -->\n", SKILL.trim_end(), SKILL_MARK, VERSION),
+    }
 }
 
 fn hook_group() -> serde_json::Value {
@@ -63,6 +87,16 @@ fn has_hook(settings: &serde_json::Value) -> bool {
 /// the rest of an AGENTS.md, the other settings and hooks. One line per file.
 pub fn install(dir: &Path) -> Vec<String> {
     let mut said = Vec::new();
+    ROLE.with(|r| *r.borrow_mut() = role_of(dir));
+    // RFC 0009: the journal and the role are the machine's, not the repository's
+    let ignore = dir.join(".gitignore");
+    let had = std::fs::read_to_string(&ignore).unwrap_or_default();
+    if !had.lines().any(|l| l.trim() == ".soma/" || l.trim() == ".soma") && (dir.join(".git").exists() || ignore.exists() || dir.join("soma.toml").exists()) {
+        match std::fs::write(&ignore, format!("{}{}.soma/\n", had, if had.is_empty() || had.ends_with('\n') { "" } else { "\n" })) {
+            Ok(()) => said.push(".gitignore                     `.soma/` — the journal and the role stay on this machine".to_string()),
+            Err(_) => said.push(".gitignore                     not written: add the line `.soma/` to it".to_string()),
+        }
+    }
     // AGENTS.md: the block between its markers; the rest is the project's
     let path = dir.join("AGENTS.md");
     let had = std::fs::read_to_string(&path).ok();
@@ -124,7 +158,15 @@ pub fn install(dir: &Path) -> Vec<String> {
 }
 
 /// `soma init --agent`: the block, the skill and the hook, in a project that exists.
-pub fn cmd_init_agent(dir: &Path) {
+pub fn cmd_init_agent(dir: &Path, role: Option<&str>) {
+    if let Some(r) = role {
+        if !crate::front::ROLES.contains(&r) { eprintln!("error: no role `{}` — the roles are {}", r, crate::front::ROLES.join(", ")); std::process::exit(2); }
+        let _ = std::fs::create_dir_all(dir.join(".soma"));
+        if let Err(e) = std::fs::write(dir.join(".soma").join("role"), format!("{}\n", r)) { eprintln!("error: cannot write .soma/role: {}", e); std::process::exit(1); }
+        println!("  .soma/role                     {} — every `soma` command here runs in that role (`--role` and SOMA_ROLE come first)", r);
+        // what the hook compares an edit of the role `chair` against
+        if r == "chair" { skeleton_prints(dir, true); }
+    }
     let said = install(dir);
     if said.is_empty() {
         println!("nothing to do: the block, the skill and the hook are this binary's (soma {})", VERSION);
@@ -167,6 +209,7 @@ pub fn project_root(from: &Path) -> Option<PathBuf> {
 /// `soma doctor [dir] [--json]`: the binary, the edition the project declares,
 /// the block, the skill and the hook. Exits 1 when one of them is out of step.
 pub fn cmd_doctor(dir: &Path, json: bool) {
+    ROLE.with(|r| *r.borrow_mut() = role_of(dir));
     let dir = project_root(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())).unwrap_or_else(|| dir.to_path_buf());
     let mut checks = vec![Check { name: "binary", ok: true, found: format!("soma {}", VERSION), fix: None }];
     // the edition the project declares
@@ -234,9 +277,33 @@ pub fn cmd_hook() {
     if file.is_relative() { if let Some(cwd) = call["cwd"].as_str() { file = Path::new(cwd).join(file); } }
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let is_cell = name.ends_with(".cell");
-    if !(is_cell || name.ends_with(".law") || name == "soma.toml") { return; }
+    let is_lock = name == "law.lock" || name == "skeleton.lock";
+    if !(is_cell || name.ends_with(".law") || name == "soma.toml" || is_lock) { return; }
     // the program: the entry of the nearest soma.toml; without one, the file itself
     let root = file.parent().and_then(project_root);
+    // RFC 0009: what a role does not touch. The hook says it; it undoes nothing.
+    let role = std::env::var("SOMA_ROLE").ok().filter(|r| crate::front::ROLES.contains(&r.as_str())).or_else(|| root.as_deref().and_then(role_of));
+    if let (Some(role), Some(dir)) = (&role, &root) {
+        let rel = file.strip_prefix(dir).unwrap_or(&file).display().to_string();
+        let out = |what: &str| -> ! {
+            eprintln!("[{}] {} — this edit is outside role \"{}\". Two ways out: undo the change, or stop and carry it to whoever owns that layer. (`soma next` says what you can do now.)", role, what, role);
+            std::process::exit(2)
+        };
+        match role.as_str() {
+            "relecteur" | "refutateur" if !rel.starts_with("reviews/") && !rel.starts_with("refutations/") => out(&format!("`{}` was edited: this role writes in reviews/ and refutations/ only", rel)),
+            "chair" if name.ends_with(".law") || is_lock => out(&format!("`{}` was edited: the laws and the locks are the owner's", rel)),
+            "squelette" if name.ends_with(".law") || is_lock => out(&format!("`{}` was edited: the laws and the locks are the owner's", rel)),
+            "loi" if is_cell || is_lock => out(&format!("`{}` was edited: role loi writes laws, as a draft", rel)),
+            "chair" if is_cell => {
+                // the skeleton and the flesh may be in the same file: the fingerprint of the skeletons decides
+                if let Some(changed) = skeleton_prints(dir, false) {
+                    if !changed.is_empty() { out(&format!("the skeleton changed ({}): the structure is the architect's", changed.join(", "))); }
+                }
+            }
+            _ => {}
+        }
+    }
+    if is_lock { return; }
     let entry = root.as_ref().and_then(|r| {
         let m = std::fs::read_to_string(r.join("soma.toml")).ok()?.parse::<toml::Value>().ok()?;
         let e = m.get("package")?.get("entry")?.as_str()?.to_string();
@@ -255,4 +322,44 @@ pub fn cmd_hook() {
     eprint!("{}", text);
     if !text.ends_with('\n') { eprintln!(); }
     std::process::exit(2);
+}
+
+/// What the skeletons of the project's program are, piece by piece, kept
+/// in `.soma/skeleton.print`: one digest for the memory and the machines of
+/// each skeleton, one for each signal (its signature and its frame).
+/// `record`: write what they are now. Otherwise: the pieces that differ
+/// from what was kept (`None`: nothing was kept yet — it is kept now, and
+/// nothing is said).
+fn skeleton_prints(dir: &Path, record: bool) -> Option<Vec<String>> {
+    let entry = std::fs::read_to_string(dir.join("soma.toml")).ok().and_then(|t| t.parse::<toml::Value>().ok()).and_then(|m| m.get("package")?.get("entry")?.as_str().map(|s| s.to_string()));
+    let program = entry.into_iter().chain(["app.cell".to_string(), "main.cell".to_string()]).map(|e| dir.join(e)).find(|p| p.is_file())?;
+    let me = std::env::current_exe().ok()?;
+    let out = std::process::Command::new(me).arg("skeleton").arg(program.strip_prefix(dir).unwrap_or(&program)).arg("--json").current_dir(dir).env("SOMA_INNER", "1").env_remove("SOMA_ROLE").stdin(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let map: serde_json::Value = text.find('{').and_then(|i| serde_json::from_str(&text[i..]).ok())?;
+    let digest = |v: &serde_json::Value| { use sha2::{Digest, Sha256}; let mut h = Sha256::new(); h.update(v.to_string().as_bytes()); h.finalize().iter().take(8).map(|b| format!("{:02x}", b)).collect::<String>() };
+    let mut now: Vec<(String, String)> = Vec::new();
+    for c in map["cells"].as_array().into_iter().flatten().filter(|c| c["kind"] != "plain") {
+        let name = c["name"].as_str().unwrap_or("");
+        now.push((format!("the memory of `{}`", name), digest(&serde_json::json!([c["memory"], c["invariants"], c["machines"]]))));
+        for sg in c["signals"].as_array().into_iter().flatten().filter(|sg| sg["in_face"] != false) {
+            // (whether it has a body yet is the flesh's, not the structure's)
+            let mut structure = sg.clone();
+            if let Some(m) = structure.as_object_mut() { m.remove("hole"); m.remove("has_handler"); }
+            now.push((format!("`{}.{}`", name, sg["name"].as_str().unwrap_or("")), digest(&structure)));
+        }
+    }
+    if now.is_empty() { return None; }
+    let path = dir.join(".soma").join("skeleton.print");
+    let kept = std::fs::read_to_string(&path).ok();
+    if record || kept.is_none() {
+        let _ = std::fs::create_dir_all(dir.join(".soma"));
+        let _ = std::fs::write(&path, now.iter().map(|(n, d)| format!("{}\t{}\n", d, n)).collect::<String>());
+        return None;
+    }
+    let then: Vec<(String, String)> = kept.unwrap_or_default().lines().filter_map(|l| l.split_once('\t').map(|(d, n)| (n.to_string(), d.to_string()))).collect();
+    let mut changed: Vec<String> = now.iter().filter(|(n, d)| then.iter().find(|(m, _)| m == n).is_some_and(|(_, e)| e != d)).map(|(n, _)| n.clone()).collect();
+    changed.extend(now.iter().filter(|(n, _)| !then.iter().any(|(m, _)| m == n)).map(|(n, _)| format!("{} added", n)));
+    changed.extend(then.iter().filter(|(n, _)| !now.iter().any(|(m, _)| m == n)).map(|(n, _)| format!("{} removed", n)));
+    Some(changed)
 }

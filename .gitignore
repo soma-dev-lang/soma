@@ -40,3 +40,5 @@ site/changelog/
 # the improvement harness: reference binary, last scorecard
 tools/harness/.ref/
 tools/harness/last.json
+# the journal and the role of an agent (RFC 0009): of the machine, not of the repository
+.soma/

@@ -288,7 +288,8 @@ fn first_thing(path: &PathBuf, only: Option<&str>, scope: Option<&super::scope::
             || q["signals"].as_array().into_iter().flatten().any(|g| g.as_str().is_some_and(|g| s.has_signal(g))))).collect()).unwrap_or_default();
     OPEN_QUESTIONS.with(|n| n.set(open.len()));
     // 1. the agent's setup
-    if let Some(d) = run_json(&dir, &["doctor", "--json"]) {
+    // (RFC 0009: in a role the installation is not an agent's task — the front door says it on one line)
+    if let Some(d) = run_json(&dir, &["doctor", "--json"]).filter(|_| std::env::var("SOMA_NEXT_NO_SETUP").is_err()) {
         if let Some(c) = d["checks"].as_array().and_then(|cs| cs.iter().find(|c| c["ok"] == false)) {
             return Item { kind: "doctor", target: c["name"].as_str().unwrap_or("").to_string(), reason: c["found"].as_str().unwrap_or("").to_string(),
                 command: c["fix"].as_str().unwrap_or("soma doctor").to_string(), then: None };

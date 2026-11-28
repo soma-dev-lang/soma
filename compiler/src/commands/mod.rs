@@ -17,6 +17,7 @@ pub mod mirror;
 pub mod native_report;
 pub mod scope;
 pub mod modules;
+pub mod review;
 pub mod agent_setup;
 pub mod fill;
 pub mod refute;

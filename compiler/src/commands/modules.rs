@@ -119,7 +119,7 @@ fn law_or_exit<'a>(loaded: &'a law::Loaded, name: &str) -> &'a law::Law {
 
 /// The contract of a signal, as another module sees it: its signature, its
 /// frame, its comment, the guards the law derives on it. Never its body.
-fn contract(o: &Opened, all: &[frame::CellSkeleton], who: &str, indent: &str) -> Vec<String> {
+pub(crate) fn contract(o: &Opened, all: &[frame::CellSkeleton], who: &str, indent: &str) -> Vec<String> {
     let (cell, name) = who.split_once('.').unwrap_or(("", who));
     let Some(sk) = all.iter().find(|s| s.cell.name == cell) else { return Vec::new() };
     let Some(b) = sk.bones.iter().find(|b| b.name == name) else { return Vec::new() };

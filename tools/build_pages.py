@@ -417,6 +417,8 @@ GUIDES = [
      "A `.law` file of terms and rules that names no code; `realizes`, `under` and `exempt` align the program on it, and `soma check` reports a rule a path forgot."),
     ("modules", "site/llms-modules.txt", "Modules: a program under several laws, by pieces",
      "A module is a law: `uses` and `export` in the law, `of` on a skeleton; calls go down, events go up; what holds of the whole when it holds of each module, and what is only measured."),
+    ("roles", "site/llms-roles.txt", "The tools of an agent: a role, one door, a budget",
+     "Five roles and their commands; every output with its verdict first and `next:` last; `soma next` that says when to stop; `soma review`; the budget of an output and the journal."),
     ("agents", "site/llms-agents.txt", "Agents, think() and hordes",
      "LLM calls inside a state machine: think(), tools, budgets, [task] handlers and hordes."),
     ("native", "site/llms-native.txt", "Native handlers",

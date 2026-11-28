@@ -94,3 +94,7 @@ The rest, each with its real diagnostic: `soma docs gotchas`.
 ```
 curl -fsSL https://soma-lang.dev/install.sh | sh
 ```
+
+Roles: `soma --role <name> …` shows a role its own commands, refuses the others, and puts the verdict first and
+`next:` last — `loi` writes laws, `squelette` skeletons, `chair` bodies and tests, `relecteur` verdicts on rules
+(`soma review`), `refutateur` traces. `soma help --all` names every command.

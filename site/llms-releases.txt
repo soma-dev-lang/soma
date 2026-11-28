@@ -3,6 +3,18 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 5.1.0: the tools of an agent (RFC 0009). An agent works in a ROLE —
+`loi`, `squelette`, `chair`, `relecteur`, `refutateur` — taken by `--role`,
+`SOMA_ROLE` or `.soma/role`. In a role it sees its five to seven commands,
+the others are refused, and every output has one shape: the verdict first,
+what a budget cut, what was not judged, and last `next:` — the command to
+run, or `stop`. Eleven commands, one question each; the older names are
+folded under them and still run. `soma next` goes by role and says when to
+stop. `soma review "ID"` gives the page of a rule and keeps a reader's
+verdict, stale when the skeleton changes. `soma mcp` is the MCP server, in
+the binary. A program is found with no file named. With NO role every
+command prints what 5.0.0 printed. One page: `soma docs roles`.
+
 Soma 5.0.0: a module is a law (RFC 0008). A program under several laws is
 written and verified one module at a time. A law says `uses Account` and
 `export entity …`; a skeleton says `of Invoice`; `soma check` holds each cell

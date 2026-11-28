@@ -1330,6 +1330,8 @@ pub fn cmd_holes(path: &PathBuf, only: Option<&str>, json: bool) {
             "total_holes": total,
             "holes": numbered.iter().map(|(n, (name, after, b))| serde_json::json!({
                 "order": n, "cell": name.split('.').next().unwrap_or(""), "signal": name, "after": after, "frame": frame_json(&b.frame),
+                // RFC 0008: the law — the module — its cell realizes
+                "of": skeletons.iter().find(|sk| Some(sk.cell.name.as_str()) == name.split('.').next()).and_then(|sk| sk.cell.of.clone()),
             })).collect::<Vec<_>>(),
         })).unwrap());
         return;
