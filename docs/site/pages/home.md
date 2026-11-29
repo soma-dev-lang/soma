@@ -1,7 +1,7 @@
 ---
 title: Soma
-full_title: Soma — build programs that work, with coding agents
-description: Soma helps you build programs that work. It is an open-source programming language for programs written by AI coding agents — your agent writes the code, Soma checks it against what you decided, before it runs. Try it in two minutes.
+full_title: Soma — would you build a house without an architect?
+description: Most software written with AI agents is built without plans. Soma is an open-source programming language that puts the plans first — the rules, then the structure — and holds every line an agent writes to them, before it runs. Try it in two minutes.
 type: WebPage
 h1: no
 ---
@@ -16,28 +16,42 @@ h1: no
 .hero .sub{color:var(--muted);margin:0 0 1.5rem}
 .hero .install{font-size:1.02rem;padding:.9rem 1.1rem;border-color:var(--accent);max-width:34rem}
 .hero .cta{display:flex;flex-wrap:wrap;gap:.6rem 1.4rem;margin:1rem 0 0;font-weight:600}
-.four{display:grid;grid-template-columns:repeat(2,1fr);gap:1rem;margin:2.2rem 0 0}
-.four .card{padding:1.15rem 1.25rem}.four .card h3{font-size:1.12rem}.four .card p{font-size:.98rem}
+.site{margin:2.4rem 0 0}
+.site table{width:100%;border-collapse:collapse;font-size:1rem}
+.site th{text-align:left;font:600 .78rem var(--mono);letter-spacing:.06em;color:var(--muted);padding:.5rem .8rem;border-bottom:1px solid var(--line)}
+.site td{padding:.75rem .8rem;border-bottom:1px solid var(--line);vertical-align:top}
+.site td:first-child{color:var(--muted)}.site td:nth-child(2){font-weight:600}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin:1.6rem 0 0}
+.three .card{padding:1.15rem 1.25rem}.three .card h3{font-size:1.08rem;line-height:1.3}.three .card p{font-size:.98rem}
 main h2{font-size:1.75rem;letter-spacing:-.02em;margin:3.6rem 0 .8rem;padding-top:2.4rem;border-top:1px solid var(--line)}
 main pre{max-height:25rem;overflow:auto}
 .deep{margin-top:4.5rem;border-top:3px solid var(--accent);padding-top:.4rem}
 .deep .k{font:600 .78rem var(--mono);letter-spacing:.08em;color:var(--accent)}
 .deep + h2{border-top:0;margin-top:.6rem;padding-top:.4rem}
-@media (max-width:640px){.four{grid-template-columns:1fr}.hero{padding-top:1rem}}
+@media (max-width:760px){.three{grid-template-columns:1fr}.hero{padding-top:1rem}.site th:nth-child(3),.site td:nth-child(3){display:none}}
 </style>
 <div class="hero">
-<h1>Soma helps you build programs that work.</h1>
-<p class="lede">Your coding agent writes the code. Soma checks it against what you decided, before it runs.</p>
+<h1>Would you build a house without an architect?</h1>
+<p class="lede">That is how most software is built with AI agents today: the agent pours concrete, and nobody drew the plans. Soma puts the plans first, and holds every wall to them.</p>
 <p class="sub">A language for programs written by coding agents. Free, open source, one binary, Linux and macOS.</p>
 <div class="install">curl -fsSL https://soma-lang.dev/install.sh | sh</div>
 <p class="cta"><a href="#try-it-in-two-minutes">Try it in two minutes ↓</a> <a href="/orbite">See a 69,000-line program built with it</a></p>
 </div>
 
-<div class="four">
-<div class="card"><h3>Mistakes get caught early</h3><p>Every error says what to write instead. Your agent fixes it and moves on, before anything runs.</p></div>
-<div class="card"><h3>Your rules stay in force</h3><p>Write a business rule once. Every path that should follow it does, or Soma refuses the program.</p></div>
-<div class="card"><h3>You read a page, not the codebase</h3><p>You review the rules and the structure: a few hundred lines. Soma holds the rest of the code to them.</p></div>
-<div class="card"><h3>It scales</h3><p>The agent works on one small piece at a time. The same method built a 69,000-line program.</p></div>
+<div class="site">
+<table>
+<tr><th>On a building site</th><th>In Soma</th><th>Whose it is</th></tr>
+<tr><td>The brief and the building code: what the house must do, what is forbidden</td><td>the <a href="/guide/law">law</a> — the business rules, in sentences</td><td>whoever owns the rules</td></tr>
+<tr><td>The architect's plans: the load-bearing walls, where the pipes run</td><td>the <a href="/guide/skeleton">skeleton</a> — the data, the lifecycles, what each operation may touch</td><td>the architect</td></tr>
+<tr><td>The masonry, one room at a time</td><td>the <a href="/guide/flesh">flesh</a> — the code, one operation at a time</td><td>the agent</td></tr>
+<tr><td>The inspector, who comes before the concrete sets</td><td><code>soma check</code>, <code>soma verify</code></td><td>the compiler</td></tr>
+</table>
+</div>
+
+<div class="three">
+<div class="card"><h3>The mason does not move a load-bearing wall</h3><p>The agent writes inside the plans. Code that steps outside what it was allowed to touch is refused; changing the plans is a separate act, and it prints what changed.</p></div>
+<div class="card"><h3>The inspector comes before the concrete sets</h3><p>Every error is caught before anything runs, and says what to write instead. A rule written once holds on every path, or Soma refuses the program.</p></div>
+<div class="card"><h3>You read the plans, not every brick</h3><p>You review the rules and the structure: a few hundred lines. Soma holds the rest to them. The same method built a 69,000-line program.</p></div>
 </div>
 
 ## Try it in two minutes
@@ -76,6 +90,15 @@ soma run app.cell add 5
 ```
 
 Done. That loop — `next`, the brief, `fill` — is the same on [a 69,000-line program](/orbite). The agent never needs the rest of the code in front of it, and it cannot touch what it was not asked to touch.
+
+On a site, each trade has its job and knows when it is done. An agent takes a **role** — here the one that writes the code — and Soma shows it its own tools, answers with the verdict first, and says when to stop:
+
+```run
+soma --role chair next app.cell
+!soma --role chair skeleton app.cell --freeze
+```
+
+The mason does not sign the plans. [Roles](/guide/roles): five of them, and what each may touch.
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
@@ -153,7 +176,7 @@ The second call is refused and changes nothing: a call that fails leaves no half
 
 ## Big programs, one small piece at a time
 
-No agent can keep a 10,000-line program in its head. So you write the structure first, as a `skeleton`: the data, its limits, the lifecycle, and for each operation what its code is allowed to touch. The code comes later, one operation at a time, each from a one-screen brief. Code that steps outside what it was allowed is refused. And the lifecycle is proven before a line of code exists.
+No agent can keep a 10,000-line program in its head — no more than a mason holds a whole building in his. So the plans come first. You write the structure as a `skeleton`: the data, its limits, the lifecycle, and for each operation what its code is allowed to touch. The code comes later, one operation at a time, each from a one-screen brief. Code that steps outside what it was allowed is refused. And the lifecycle is proven before a line of code exists.
 
 ```run setup
 rm soma.toml
@@ -192,7 +215,7 @@ The guide: [Large programs, skeleton first](/guide/skeleton). Step by step: [les
 
 ## Business rules nobody can forget
 
-The classic bug: a rule is enforced in one place and forgotten in the next. In one 12,000-line program written by agents, the same rule turned up missing from one more path three times in a row. In Soma the rule is written once, in a **law** — a plain file owned by whoever owns the rule, with no code in it:
+A building code is not rewritten on each floor. The classic bug in software is exactly that: a rule is enforced in one place and forgotten in the next. In one 12,000-line program written by agents, the same rule turned up missing from one more path three times in a row. In Soma the rule is written once, in a **law** — a plain file owned by whoever owns the rule, with no code in it:
 
 ```text file=lois/sanctions.law
 law Sanctions
@@ -309,6 +332,8 @@ Nobody reads 70,000 lines an agent wrote. With Soma you do not have to. You read
 | the **skeleton** | the architect | the data, the lifecycles, and what each operation may touch — a few hundred lines for a large program |
 | the last line of `soma verify`, and `soma law` | Soma | what is proven, what is checked while running, where each rule is enforced |
 
+**Where the picture stops.** An inspector certifies that a house matches its plans and the code. He does not say it is the house you wanted. Soma is the same: it holds the program to what was written down, and it does not judge whether a rule that stays a sentence is truly served — a person does, and [`soma review`](/guide/roles) keeps the account of what was read.
+
 **A green check is not a faithful program, and Soma says so.** The last line of `soma check` is not "all good": it lists what was not judged — the rules that stay sentences, a signal nobody calls, a path that reaches data without the rules that guard it. [A field report](/field-report) is why: no error, and 116 rules misrepresented.
 
 The agent works below that line and cannot move it. It writes one operation at a time and nothing else; changing the structure is a separate step, and it prints what changed. [The method](/guide/method) is the whole way of working.
@@ -369,6 +394,8 @@ soma serve app.cell -p 8080
 soma skeleton app.cell   # the program's structure, without bodies
 soma next app.cell       # the one thing to do now; soma fill writes one body
 soma law app.cell        # each business rule: where the code serves it, its tests
+soma --role chair next   # in a role: its own commands, the verdict first, `next:` last
+soma review "SAN-02"     # the page of one rule for a reader, and where the verdict is kept
 soma doctor              # is this project's agent setup the binary's?
 soma explain E0028       # what a diagnostic means
 soma docs agent          # the language guide, offline
