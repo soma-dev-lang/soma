@@ -108,7 +108,7 @@ cell Shop {
 ```
 
 `soma check` reports every error it finds in one pass, each with a stable
-code (`soma explain E0091`). Fix them and run the program:
+code (`soma docs E0091`). Fix them and run the program:
 
 ```soma file=cart.cell
 cell Shop {
@@ -391,7 +391,7 @@ requires = ["out"]
 
 ```run
 soma check app.cell
-soma holes app.cell
+soma next app.cell --list
 soma verify app.cell
 ```
 
@@ -666,7 +666,9 @@ A rule that cannot be said in that small language — a batch, a deadline,
 "approved by someone else" — stays a sentence, served by a refusal you tag
 `under "ID"` and by its tests. `soma docs law` has both forms, and `soma
 docs method` the order of work: the law first, then the skeleton, then
-the bodies, one at a time.
+the bodies, one at a time. Whether a rule that stays a sentence is truly
+served, no tool decides: a reader does, and `soma review "SAN-02"` gives
+that reader the page of the rule and keeps the verdict.
 
 
 ## Where to go next
@@ -675,10 +677,13 @@ the bodies, one at a time.
   one page. `soma docs skeleton`: everything about frames, holes and
   locks. `soma docs flesh`: the syntax a body needs, to hand to whoever
   fills a hole.
-- `soma example invariant state_machine` lists verified programs with
-  those features; `soma example <id>` prints one. Start from a working
+- `soma docs --example invariant state_machine` lists verified programs
+  with those features; `soma docs --example <id>` prints one. Start from a working
   program rather than from nothing.
 - https://soma-lang.dev/docs/guarantees.md lists what is proven, what is
   only enforced at runtime, and what is not covered at all. Read it
   before you tell a user that something is safe.
 - `soma init myapp`, or `soma init --skeleton myapp` for a large one.
+  To hand it to an agent in one role — the one that writes the bodies,
+  say: `soma init --agent --role chair`; it then sees its own commands,
+  and every answer ends with the next one, or `stop` (`soma docs roles`).

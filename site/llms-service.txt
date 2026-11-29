@@ -19,13 +19,13 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 - [llms-service.txt](https://soma-lang.dev/llms-service.txt): this file + [guarantees](https://soma-lang.dev/docs/guarantees.md) (proven / enforced / not covered) + [serving](https://soma-lang.dev/docs/serving.md) (routing, exposure, atomicity) + [operations](https://soma-lang.dev/docs/operations.md) (what kills the process, ports, exit codes, HTTP statuses, limits, Linux deploy) + every gotcha — what a service needs, ~100 KB
 - [llms-full.txt](https://soma-lang.dev/llms-full.txt): this file + full reference + every gotcha + every builtin, one fetch (~130 KB)
 - [llms-agents.txt](https://soma-lang.dev/llms-agents.txt): LLM agents — tools, capabilities, [task], hordes, budgets, mocks (`soma docs agents`); [llms-native.txt](https://soma-lang.dev/llms-native.txt): the `[native]` vocabulary, limits and costs (`soma docs native`)
-- [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--law`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
+- [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--module`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
 - [llms-law.txt](https://soma-lang.dev/llms-law.txt): business rules outside the code — the `.law` file, `realizes` / `under` / `exempt`, `soma law` (`soma docs law`); several laws: a module is a law — `uses` / `export` in the law, `skeleton X of Law` ([llms-modules.txt](https://soma-lang.dev/llms-modules.txt), `soma docs modules`); an agent in a ROLE — `soma --role chair next`, verdict first, `next:` last ([llms-roles.txt](https://soma-lang.dev/llms-roles.txt), `soma docs roles`)
 - before WRITING a layer, its one-screen page: `soma docs law --brief` ([llms-law-brief.txt](https://soma-lang.dev/llms-law-brief.txt)), `soma docs skeleton --brief` ([llms-skeleton-brief.txt](https://soma-lang.dev/llms-skeleton-brief.txt)), `soma docs flesh`; `soma init --law demo`: a whole project under a law to imitate
 - [llms-releases.txt](https://soma-lang.dev/llms-releases.txt): what each release changed, newest first (`soma docs releases`)
 - [docs/robotics.md](https://soma-lang.dev/docs/robotics.md): 100 robotics robustness scenarios, reproduction commands and limits; offline with `soma docs robotics`; [cases/orbite-core/README.md](https://soma-lang.dev/cases/orbite-core/README.md): a 1,923-line protocol whose 13 rules are proven on the full program in 2 s, and [cases/orbite/README.md](https://soma-lang.dev/cases/orbite/README.md): the 69,000-line system 20 agents wrote around it ([orbite.tar.gz](https://soma-lang.dev/cases/orbite/orbite.tar.gz))
 - [agent.md](https://soma-lang.dev/agent.md): drop-in AGENTS.md / CLAUDE.md block for a project that uses Soma; [skill/SKILL.md](https://soma-lang.dev/skill/SKILL.md): the loop as a short agent skill — `soma init --agent` writes both into a project with the hook that runs `soma check` after every edit; `soma doctor` says when they are not the binary's
-- [builtins.json](https://soma-lang.dev/builtins.json): every builtin with its exact signature (from `soma describe --builtins --json`) — never guess one
+- [builtins.json](https://soma-lang.dev/builtins.json): every builtin with its exact signature (as `soma docs builtins` prints them) — never guess one
 - [gotchas.json](https://soma-lang.dev/gotchas.json): the mistakes models make, each with the real diagnostic and the fix
 - [corpus/domains.json](https://soma-lang.dev/corpus/domains.json): the domains (~3 KB) → one domain's index (~20 KB, summaries, each program's verify verdict and soma.toml)
 - [corpus/index.json](https://soma-lang.dev/corpus/index.json): 327 verified programs (id, title, features, url) — filter on `features`, then GET the `url` for the raw source. Per domain with summaries: `https://soma-lang.dev/corpus/<domain>/index.json`. Plain listing: [index.md](https://soma-lang.dev/corpus/index.md)
@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 5.1.0 (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 5.1.1 (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -54,22 +54,22 @@ soma verify app.cell     # prove state machines + memory invariants
 soma test   app.cell     # run `cell test` assertions (assert/assert_fails)
 soma run    app.cell sig arg1 arg2
 soma serve  app.cell -p 8080
-soma describe app.cell --faces       # contract summary of every cell
-soma describe --builtins --json      # exact builtin signatures — never guess
-soma fix    app.cell                 # auto-repair common check errors
-soma fix --edition 2027 app.cell     # move a program to edition 2027: the mechanical rewrites, soma.toml, then what is left to decide
+soma skeleton app.cell --json        # contract summary of every cell
+soma docs builtins to_json           # an exact builtin signature — never guess
+soma check app.cell --fix            # auto-repair common check errors
+soma migrate --edition 2027 app.cell # move a program to edition 2027: the mechanical rewrites, soma.toml, then what is left to decide
 soma eval   app.cell --handler classify --dataset cases.jsonl   # grade a handler on {"input", "expected"} cases; names regressions
 soma lsp                             # language server (stdio): check diagnostics on open / save, formatting
 soma fmt    app.cell                 # canonical layout (indentation, blank lines); `soma fmt . --check` in CI
-soma explain E0110                   # what a diagnostic code means (codes are stable; `soma explain` lists them)
+soma docs E0110                      # what a diagnostic code means (codes are stable; `soma explain` lists them)
 soma verify --attest out.json app.cell   # the proof as a file: sources + toolchain hashed, each property proven / runtime-checked;
                                          # a reviewer runs `soma verify --check-attestation out.json`
 soma docs agent                      # this file, offline, from the binary
 soma docs guarantees|serving|operations   # proofs, HTTP rules, what goes wrong — offline too
 soma docs agents|native|skeleton|releases   # LLM agents, the [native] vocabulary, large programs skeleton-first, what each release changed
 soma embed app.cell                  # the program as a library: one JSON call per line; packages/python (`import soma`) and packages/npm use it
-soma example invariant state_machine # verified programs with those features;
-soma example <id>                    #   …and the source of one
+soma docs --example invariant state_machine # verified programs with those features;
+soma docs --example <id>             #   …and the source of one
 soma init myapp                      # app.cell + soma.toml + AGENTS.md, the skill, the check hook
 ```
 Work in that order. `check` is cheap and catches most mistakes before
@@ -85,7 +85,7 @@ a frame — `reads a` / `writes a` / `moves s -> t` / `calls f, Cell.g, think`
 that does anything its frame does not say. A signal no flesh fills is a hole.
 ```
 soma skeleton app.cell                # the map: structure + frames, no bodies (plain cells too: frames inferred)
-soma holes    app.cell                # signals with no body yet, in the order to write them
+soma next     app.cell --list         # signals with no body yet, in the order to write them
 soma skeleton app.cell Cell.signal    # the brief for ONE body: its slots, edges, and what it may call
 soma skeleton app.cell --freeze       # skeleton.lock: the structure then changes only with --amend
 soma init --skeleton myapp            # a starter laid out this way; then `soma next` / `soma fill app.cell Cell.signal` (one body, on stdin)
@@ -99,7 +99,7 @@ The skeleton says what the code MAY do; the law says what the business
 REQUIRES: a `.law` file of terms and rules that names no code, written and
 locked by a person. You align the code on it (`realizes Term` on a signal,
 `under "ID"` on the `require` or the test that serves a rule) and never
-edit it. `soma law app.cell --todo` is the work list — start there;
+edit it. `soma next` hands out the work (`soma law app.cell --todo`: the whole list);
 `soma docs law` (https://soma-lang.dev/llms-law.txt) has the clauses. A rule with a formal reading (`requires Payment(h, n): not frozen(h)`) is served by a guard DERIVED from it — `maps` and `realizes Action(args)` in the skeleton; you do not write that refusal.
 
 ## Cell anatomy
@@ -790,11 +790,19 @@ question nobody had written down.
 
 ## Three layers, three owners
 
-| Layer | Holds | Written and reviewed by | Held by |
-|---|---|---|---|
-| Law | the terms and rules of the business, in sentences | the person who owns the rules | `law.lock` |
-| Skeleton | memory, invariants, state machines, each signal's frame | the architect | `skeleton.lock` |
-| Flesh | the handler bodies | the coding agent | `soma check` |
+| Layer | Holds | Written and reviewed by | The role of an agent that writes it | Held by |
+|---|---|---|---|---|
+| Law | the terms and rules of the business, in sentences | the person who owns the rules | `loi` — a draft; the owner locks | `law.lock` |
+| Skeleton | memory, invariants, state machines, each signal's frame | the architect | `squelette` — the owner freezes | `skeleton.lock` |
+| Flesh | the handler bodies | the coding agent | `chair` — one body at a time, and its tests | `soma check` |
+
+Two more roles write nothing of the program: `relecteur` reads a rule
+against the skeleton and keeps a verdict (`soma review`), `refutateur` plays
+traces against the rules that say what always holds (`soma refute`). An
+agent in a role sees its own commands, is refused the others and the
+owner's gestures (`--lock`, `--freeze`, `--amend`), and every answer ends
+with `next:` — the command to run, or `stop` (`soma docs roles`). A role is
+an interface, not a security boundary.
 
 Each layer is written before the one below it, and the compiler holds each
 to the one above: a body may only do what its frame says; a signal that
@@ -823,7 +831,7 @@ this method nobody has to.
 0. **Read the page of the layer before you write it**: `soma docs law
    --brief`, `soma docs skeleton --brief`, `soma docs flesh` — one screen
    each, what a good one contains. `soma check` says what is wrong; what is
-   MISSING is said by `soma doctor --program app.cell`. `soma init --law
+   MISSING is said by `soma check --unstated`. `soma init --law
    demo` is a whole project to imitate.
 1. **Write the law with its owner.** Terms, then rules, each with its
    source — and, where a rule can be said formally, its states, its actions
@@ -833,7 +841,7 @@ this method nobody has to.
    ask; do not write the rule yourself.
    **Several laws: the laws AND their graph.** A module is a law (`soma
    docs modules`): each says what it leans on (`uses Account`) and what it
-   lets the others name (`export entity …`). `soma law . --modules` judges
+   lets the others name (`export entity …`). `soma module` judges
    the laws alone, before any skeleton, until it says "no defect"; the
    owner locks. The cutting of the program is fixed here, by the law.
 2. **Write the skeleton.** Memory and its invariants, the state machines,
@@ -842,7 +850,7 @@ this method nobody has to.
    each state of the law. Run `soma
    verify` now — the lifecycle is proven before any body exists, and what
    the holes still owe to the law is counted, not refused. Look at it in
-   the mirror (`soma doctor --program app.cell`), then freeze it (`soma
+   the mirror (`soma check --unstated`), then freeze it (`soma
    skeleton app.cell --freeze` — refused until it checks and verifies).
    The last line of `verify` names the law it was given under.
    With several laws, ONE MODULE AT A TIME, from the bottom: `soma module
@@ -875,14 +883,21 @@ soma fill app.cell Cell.signal         # write that body (on stdin); it is check
 ```
 
 `next` can also say **stop**: when all that is left waits for an answer of
-the owner of the law, it answers `question` and exits 3. That is not a task:
-report the question, do not answer it in the code. (`soma law app.cell
+the owner of the law, it answers `question` and exits 3 (in a role:
+`next: stop — waits for the owner: …`, exit 3; and `stop — waits for the
+architect` when the frame of a hole does not allow what its body needs).
+That is not a task: report the line, and wait — do not answer it in the
+code, and do not look for other work. (`soma law app.cell
 --questions` lists them; the owner answers in the law or in
 `decisions.toml`, and locks.)
 
 `next` draws from an ordered queue: a gap in the agent's setup (`soma
-doctor`), an error of `check`, a failure of `verify`, what the law still
-asks, the next hole, a failing test — then `complete`. The order is the
+doctor`), a defect of the laws themselves (`laws`, exit 3: the owner's), an
+error of `check`, a failure of `verify`, what the law still asks, the next
+hole, a failing test — then `complete`; under several laws, in the lowest
+module not finished first. In a role the queue is the role's: the setup is
+one line (`setup:`), never the thing to do, and a role is never handed the
+work of another layer. The order is the
 method: nothing is built on a program that does not check, and no body is
 written while the structure is in doubt.
 
@@ -893,8 +908,8 @@ installs a hook that runs `soma check` after every edit of a `.cell`, a
 ## Rules of conduct
 
 - **Never guess.** A syntax, a builtin, a flag: ask the binary (`soma docs
-  flesh`, `soma describe --builtins --json`, `soma explain E0120`, `soma
-  example <features>`). It is at the version you run; your memory is not.
+  flesh`, `soma docs builtins <name>`, `soma docs E0120`, `soma docs
+  --example <features>`, `soma docs --find <word>`). It is at the version you run; your memory is not.
 - **Fix the body, not the layer above.** A frame error is answered in the
   body. Widening a frame, deleting an invariant, loosening a test or
   editing a law to make an error go away is a design change nobody
@@ -922,7 +937,7 @@ installs a hook that runs `soma check` after every edit of a `.cell`, a
 | `soma verify` | each state machine (reachability, deadlocks, liveness), handlers take only declared edges, bounded invariants, termination | anything the skeleton does not state; rules between cells that `soma.toml` does not state |
 | `soma law` | where each rule is served, by what (`proved` by a guarded edge, `checked` by a refusal — derived from the rule when it has a formal reading — `handled` by a marked branch), and its tests | for a rule that is only a sentence: that a refusal tagged `under "R"` refuses what R says — there the tag is a claim, and its tests are what back it |
 | `soma test` | the scenarios somebody thought of | the ones nobody thought of |
-| `soma refute`, `soma attack` | that a trace of accepted calls breaks a rule that says what always holds (`refuted`), or does not (`holds`) — judged by a monitor derived from the law, on a program named by its fingerprint | that a rule holds: a trace that does not refute proves nothing, and `attack` searches small traces only |
+| `soma refute`, `soma refute --search` | that a trace of accepted calls breaks a rule that says what always holds (`refuted`), or does not (`holds`) — judged by a monitor derived from the law, on a program named by its fingerprint | that a rule holds: a trace that does not refute proves nothing, and `attack` searches small traces only |
 
 The third line is a limit that depends on the rule. When the owner of the
 law gives a rule a formal reading (`requires Payment(h, n): not frozen(h)`),
@@ -956,9 +971,14 @@ toolchain holds a program to what was written, not to what was meant. So:
 - a simulated neighbour judges nothing unless it says what it is called
   with: `mock Cell.h for ("acct-1", _) reply` refuses another call;
 - **have it reread by someone who did not write it**, rule by rule, with
-  the instruction to look for the gap. A report is not a proof;
-- work **one law at a time** (`--law lois/x.law` on every command): a
-  perimeter you can read whole, instead of a program you can only count.
+  the instruction to look for the gap. `soma review "ID"` gives that reader
+  the page of one rule — its sentence in pieces, its states, the signals
+  that owe it — and keeps the verdict in `reviews/`, stale as soon as the
+  skeleton changes; `soma review` alone counts what was never read. A
+  verdict is not a proof;
+- work **one law at a time** (`--module <Law>` on every command; `soma
+  module <Law>` is all there is to read for it): a perimeter you can read
+  whole, instead of a program you can only count.
 
 ## For the person who answers for the program
 
@@ -976,7 +996,7 @@ layers: the part too large to review is the part the compiler holds to the
 parts you did review.
 
 More: `soma docs skeleton`, `soma docs law`, `soma docs flesh`, `soma docs
-guarantees`.
+modules`, `soma docs roles`, `soma docs guarantees`.
 
 ---
 
@@ -1383,7 +1403,7 @@ The frame, clause by clause (after the return type and any `requires` /
 | `moves s -> t, u -> v` | taking those edges (and reading the machine). `moves Cell.machine: s -> t` for another cell's machine; `moves * -> t` any edge into `t`; `moves * -> *` any edge (a `transition(id, target)` whose target is computed). `transition(id, "t")` without a source takes whichever edge into `t` the instance is on: the frame must list them ALL — or the body names the one it means, `transition(id, "s", "t")` |
 | `entry` | the signal is called from outside the program: it takes nothing for granted. An `entry` that takes an entity the law guards (one a formal rule's action takes) must `realizes` an action of the law on it, or have a signal that does in its `calls` — otherwise it is a second path (a warning) |
 | `internal "why"` | only signals of the program call it, on something the caller already holds; the reason is required (E0143). One that no signal has in its `calls` is a warning. A signal says `entry` or `internal`, not both (E0142); one that says neither is counted on the last line of `soma check` |
-| `calls f, Cell.g, think` | calling signal `f` of the same cell, signal `g` of `Cell`, and builtins that have an effect or an answer that varies (`think`, `now`, `random`, `http_get`, `set_budget`, `next_id`, … — the ✗ ones of `soma describe --builtins`, plus the effectful ones) |
+| `calls f, Cell.g, think` | calling signal `f` of the same cell, signal `g` of `Cell`, and builtins that have an effect or an answer that varies (`think`, `now`, `random`, `http_get`, `set_budget`, `next_id`, … — the ✗ ones of `soma docs builtins`, plus the effectful ones) |
 | `emits s` | `emit s(…)`. An emit runs every handler `on s` of the program: a listener that is a signal answers for what it does with its own frame; a private helper cannot listen (emitting `_helper` is refused) |
 
 - **The frame is closed.** No clause grants nothing: a signal without one
@@ -1475,15 +1495,16 @@ soma skeleton app.cell Orders.place     # the BRIEF for one signal — enough to
                                         #   the comments written for it, its slots (comments, invariants), the cell's
                                         #   constants, the types it names, each machine it touches (every edge), the
                                         #   signature, comment, frame and contract of what it may call, who calls it
-soma refs     app.cell Orders.place [--json]   # where it is declared, where its body is, who calls it — program AND tests — as file:line
+soma skeleton app.cell Orders.place --refs [--json]   # where it is declared, where its body is, who calls it — program AND tests — as file:line
 soma rename   app.cell Orders.place submit [--dry-run]   # the declaration, the body, every call, frame clause and test; an event is renamed in every cell that hears it
-soma check .                            # the project gate: the entry file and every test file (parts are checked through the entry)
-soma holes    app.cell [Cell] [--json]  # signals with no body yet, by cell, numbered in the order to write them (callees first)
+soma check .                            # the project gate: the entry file and every test file (parts are checked through the entry); in a role, `.` is the entry
+soma next     app.cell --list [--json]  # signals with no body yet, numbered in the order to write them (callees first; by module, lowest first)
 soma next     app.cell [--cell C] [--json]   # the ONE thing to do now, from a queue: the agent's setup, an error of check, a
                                         #   failure of verify (or a rule refuted), before the freeze what the skeleton does not
                                         #   state (one at a time), what the law asks, the next hole, a failing test — `complete`.
                                         #   Exit 0 complete · 1 something for you · 2 the program does not load · 3 all that is
-                                        #   left waits for the OWNER of the law (`kind: question`): stop, and report it
+                                        #   left waits for the OWNER of the law (`kind: question`): stop, and report it.
+                                        #   In a role (`soma --role chair next`) the queue is the role's, and it ends `next: stop — …`
 soma fill     app.cell Orders.place [--json] # write that ONE body (given on stdin, or --body-file) in the flesh of its cell, then
                                         #   return the diagnostics of that signal alone, its frame, the holes left. It changes
                                         #   no skeleton, no other handler, no law; a body that does not parse writes nothing
@@ -1493,13 +1514,13 @@ soma skeleton app.cell Orders.place --full   # the brief with every callee's fra
                                         #   (by default: of a callee its signature, its first sentence, its contract and the
                                         #   rules it refuses under; the callees' types one level deep)
 soma skeleton app.cell --split > new.cell    # rewrite existing cells as skeleton + flesh, bodies unchanged
-soma skeleton app.cell --freeze         # write skeleton.lock: every command that loads the program then refuses a change
+soma skeleton app.cell --freeze         # THE OWNER'S GESTURE (refused in every role) — write skeleton.lock: every command that loads the program then refuses a change
                                         #   to a skeleton (interior ones too), a cell added that moves one of their
                                         #   machines, or a change to soma.toml's [verify] tables — and names the signal.
                                         #   The lock holds for any file of its directory; one that cannot be read is an error
-soma skeleton app.cell --amend          # accept a structural change on purpose (prints the difference)
+soma skeleton app.cell --amend          # the owner's too: accept a structural change on purpose (prints the difference)
                                         #   Refused until `soma check` and `soma verify` pass: what is frozen is what was proven
-soma doctor --program app.cell [--json] # the MIRROR: what the skeletons use of the language (types, invariants, contracts,
+soma check --unstated [--json]          # the MIRROR: what the skeletons use of the language (types, invariants, contracts,
                                         #   properties, comments) and what they do not state, each with the form to write.
                                         #   `soma check` says it in one line (`○ not stated by the skeleton: …`); none is an error
 soma docs skeleton --brief              # one screen: what a good skeleton contains — read it BEFORE writing one
@@ -1515,52 +1536,57 @@ that names what does not exist is E0144. The brief of each signal concerned says
 `lines`, call `recompute``).
 
 **The last line of `soma check` and of `soma verify` says what was NOT judged**, for a program under a law or
-with a skeleton: `conforms to its frames and to the formal rules of its law — fidelity not judged: 12 rules
-in sentences (no tool reads them), 3 silent signals, 0 signals neither entry nor internal, 1 signal nobody
-calls, 0 events nobody hears, 0 slots read only by their writers, 0 second paths, 0 held states that can go
-stale`. Every number is there, zero included; `not_judged` in `--json`. A green check is not a faithful
+with a skeleton — on `soma init --law demo`: `conforms to its frames and to the formal rules of its law — fidelity
+not judged: 1 rule in a sentence (no tool reads them), 0 silent signals, 0 signals neither entry nor internal,
+0 signals nobody calls, 0 events nobody hears, 1 slot read only by its writers, 0 second paths, held states not
+computed (no slot says held), 1 signal with no debt, 0 signals that realize one rule, not a term, 2 modules,
+0 links outside the law, 0 re-entrant flows, 0 fallible listeners, 0 copies between modules, 1 rule in a sentence
+whose support is a lower bound`. Every number is there, zero included; `not_judged` in `--json`. In a role
+(`soma docs roles`) `check` gives its verdict on the FIRST line and this on one `not judged:` line. A green check is not a faithful
 program: that line is what to report.
 
 **Modules (RFC 0008).** When the laws say `uses`, a skeleton says which law it realizes — `skeleton Invoices of Invoice { … }` —
 and belongs to that module whole. It maps the states of ITS law, owes the rules of ITS law, calls the modules its law uses and
 hears the events of those (calls go down, events go up): E0151–E0156, each with its two ways out. `soma module app.cell Invoice`
-prints all there is to read to work in it; `soma skeleton app.cell --frontier` what the others use of it; `--amend` says whether
-a change touched that frontier and whom to verify again; `--module Name` is `--law <file>`. One page: `soma docs modules`.
+prints all there is to read to work in it; `soma module Invoice --frontier` what the others use of it; `--amend` says whether
+a change touched that frontier and whom to verify again. One page: `soma docs modules`.
 
-**One law at a time.** A large program does not fit in what you can read; a law does. `--law <file>` (a
-file of soma.toml `[law] files`) restricts a command to the perimeter of that law — its rules, the signals
-that serve, owe or are exempt from one of them, their cells:
+**One law at a time.** A large program does not fit in what you can read; a law does. `--module <Law>` (the
+name of a law, or its file — the old name is `--law <file>`) restricts a command to the perimeter of that law —
+its rules, the signals that serve, owe or are exempt from one of them, their cells:
 
 ```
-soma skeleton app.cell --index --law lois/billing.law   # the perimeter on one screen, and its FRONTIER: what its signals
-                                                        #   call outside, each with its signature and [hole] or [body];
-                                                        #   and the signals outside that write a source of a slot held inside
-soma next   app.cell --law lois/billing.law             # the one thing to do, in that perimeter and nowhere else
-soma check  app.cell --law lois/billing.law             # the warnings that speak of it (errors stay, all), and ITS last line
-soma verify app.cell --law lois/billing.law             # the machines and contracts of its cells, and its verdict
-soma law    app.cell --law lois/billing.law             # its rules only
-soma doctor --program app.cell --law lois/billing.law   # what the skeletons of the perimeter do not state
+soma skeleton app.cell --index --module Billing   # the perimeter on one screen, and its FRONTIER: what its signals
+                                                  #   call outside, each with its signature and [hole] or [body];
+                                                  #   and the signals outside that write a source of a slot held inside
+soma next   app.cell --module Billing             # the one thing to do, in that perimeter and nowhere else
+soma check  app.cell --module Billing             # the warnings that speak of it (errors stay, all), and ITS last line
+soma verify app.cell --module Billing             # the machines and contracts of its cells, and its verdict
+soma law    app.cell --module Billing             # its rules only
+soma check --unstated --module Billing            # what the skeletons of the perimeter do not state
 ```
 
 Take a domain to the end of the three layers, tests included, before the next one. The freeze stays global.
 
-Which law first? `soma law app.cell --graph` gives the graph of the laws: what each depends on (through the
-signals its own signals call), an order of work — a law after the laws it depends on — and the laws of a CYCLE,
-which are played together. It also names the signals under NO law: no rule is owed by them, so nothing holds
-them to one; the last line of `soma check` counts them (`N signals under no law`).
+Which law first? `soma module --graph` gives the graph of the laws and an order of work — a law after the laws
+it depends on. When the laws say `uses`, a law depends on what it DECLARES, and the skeleton's calls and heard
+events are shown beside it and compared. With no `uses`, it depends on the laws whose signals its own signals
+call, and the laws of a CYCLE are played together; the signals no rule is owed by are counted on the last line
+of `soma check` (`N signals under no law`; `with no debt` in a project of modules).
 
-Freeze law by law: `soma skeleton app.cell --freeze --law lois/x.law` freezes the skeletons that hold a signal of
-that law, once the laws it depends on are frozen; the laws of a cycle are frozen together. The other skeletons stay
+Freeze law by law (the owner's gesture): `soma skeleton app.cell --freeze --module <Law>` freezes the skeletons
+that hold a signal of that law, once the laws it depends on are frozen; the laws of a cycle are frozen together. The other skeletons stay
 open and may still change. `--freeze` alone completes the lock; `--amend` on such a lock accepts a change of what it
 holds and freezes nothing more. Two limits: the unit is the SKELETON (the freeze names the signals of another law, and those under no law, frozen with it),
 and the `[verify]` tables of soma.toml are held by the whole freeze only.
 
 The loop for a large program: read `soma docs skeleton --brief` → write the
 skeletons → `soma check` (every frame names things that exist; an edge no
-signal moves, a slot no signal writes are warnings) → `soma doctor --program`
+signal moves, a slot no signal writes are warnings) → `soma check --unstated`
 (what they do not state: `soma next` says it once, before the bodies, while
 the skeleton is not frozen) → `soma verify` (lifecycles proven before any
-body exists) → `--freeze` → then, until `soma next` answers `complete`: read the
+body exists) → `--freeze` (the owner's; in role `squelette`, `next` stops there and you report) → then,
+until `soma next` answers `complete`: read the
 brief of the hole it names, write that one body with `soma fill`. You never
 need another cell's bodies in context: the brief is the whole contract. The
 method as a whole — the law first, tests red first, what to report — is
@@ -1572,7 +1598,8 @@ error: `Orders.place` writes `log`, outside its frame (no `writes`) — if the d
        add it to `signal place` in `skeleton Orders`: `writes log`
 ```
 Fix the body — or, when the design itself is wrong, change the skeleton
-and `--amend`. Do not widen a frame just to make an error go away: a
+and `--amend` (the owner's: in role `chair`, stop and report it — after two
+refusals for the frame, `soma next` says so and names the architect). Do not widen a frame just to make an error go away: a
 frame wider than its body is a warning.
 
 ---
@@ -1591,6 +1618,9 @@ Three artefacts, three reviewers:
 
 The law is written first, outside the code, and locked. The code is aligned
 on the law — never the reverse. You do not edit a `.law` file or `law.lock`.
+An agent that drafts a law works in role `loi` (`soma --role loi …`, `soma
+docs roles`): it writes the draft, `soma module` judges it, and the lock
+stays the owner's — refused in every role.
 
 ## The law: a file that names no code
 
@@ -1812,14 +1842,14 @@ rule "RMB-01" "The total refunded on a payment never exceeds the total captured"
 
 Its **monitor** is derived from that line and from the `maps` of its
 states. Nobody writes it — so nobody, and no agent, can write a lenient
-one. `soma monitor app.cell "RMB-01"` prints it; `soma law` says the rule is
+one. `soma refute app.cell --monitor "RMB-01"` prints it; `soma law` says the rule is
 `monitored`, and for a rule with no `always`, that it has no monitor.
 
 ```
 soma fingerprint app.cell                    # one sha256 per law, skeleton, flesh (by tokens), manifest, binary — and the program
 soma refute app.cell --trace t.trace         # play a trace from an empty state; judge every monitor after each call
 soma refute app.cell --trace t.trace --expect <program fingerprint>
-soma attack app.cell "RMB-01" --depth 3      # search small traces for one that refutes; finding none proves nothing
+soma refute app.cell --search "RMB-01" --depth 3   # search small traces for one that refutes; finding none proves nothing
 ```
 
 A trace is calls and nothing else — one `Cell.signal("literal", 42)` per
@@ -1879,7 +1909,7 @@ has no body, the same rule is not an error: it is an open obligation of the
 flesh, counted (`○ 12 rules of the law still owed by the flesh`), listed by
 `soma law --todo` (`Fund.indemnify owes "SAN-05"`) and shown in the brief
 of the hole (`owes "SAN-05" …`). So a skeleton under a law in sentences
-checks, and `soma verify`, `soma test`, `soma refute` and `soma attack` run
+checks, and `soma verify`, `soma test`, `soma refute` and `soma refute --search` run
 on it before any body exists — `VERIFY OK (skeleton — the holes above are
 open obligations, and 12 rules of the law still owed by the flesh)`. The
 day the body is written without serving the rule, E0130 is back.
@@ -1888,22 +1918,26 @@ day the body is written without serving the rule, E0130 is back.
 
 ```
 soma law app.cell             # each rule: source, where it is served and how, its tests, its status
-soma law app.cell --todo      # only what fails, as a numbered work list — start here (`soma next` hands them out one at a time)
+soma law app.cell --todo      # only what fails, as a numbered work list (`soma next` hands them out one at a time; in role `chair`, `next` is the work list)
 soma law app.cell "SAN-02"    # one rule: its terms and their definitions, every signal that realizes them
 soma law app.cell --json      # the same, for a program
 soma law app.cell --map       # the law and the program side by side: states and their maps, actions and their signals
 soma law app.cell --lock      # the owner of the law records it as reviewed (law.lock) — not you
-soma law app.cell --graph     # the laws together: what each depends on, an order of work, the cycles, the signals under no law
+soma module --graph           # the laws together: what each declares it uses, what the skeleton shows, an order of work
 ```
 
-With several laws, `--graph` says where to start. A law DEPENDS on another
-when one of its signals calls a signal of the other. The order of work puts
-a law after the laws it depends on; laws that depend on each other are a
-CYCLE and are worked — and frozen — together. The signals under no law are
-listed with the laws that call them: no rule is owed by them, so nothing
-holds them to one, and the last line of `soma check` counts them. `--json`:
-schema `soma.law.graph/1`. Then `soma skeleton app.cell --freeze --law
-lois/x.law` freezes one law at a time (see `soma docs skeleton`).
+With several laws, `soma module --graph` says where to start. When the
+laws say `uses` (5.0, `soma docs modules`), a law depends on the laws it
+declares; the graph shows beside it what the skeleton shows — the calls and
+the events heard — and names what is observed and not declared. The order
+of work comes from the declared graph, and `uses` has no cycle (E0148).
+With no `uses`, a law depends on another when one of its signals calls a
+signal of the other; laws that depend on each other are then a CYCLE,
+worked — and frozen — together, and the signals no rule is owed by are
+counted on the last line of `soma check` (`under no law`; `with no debt` in
+a project of modules). `--json`: schema `soma.law.graph/1`. Then `soma
+skeleton app.cell --freeze --module <Law>` freezes one law at a time — the
+owner's gesture (see `soma docs skeleton`).
 
 A test under a rule in a sentence may fail WITHOUT reaching the body: a
 guard derived from a formal rule runs first and refuses the call. `soma law
@@ -1917,7 +1951,7 @@ that realize its terms have no body), `incomplete` (a signal that realizes
 one of its terms does not serve it), `handled`, `checked`, `proved` — the
 weakest way it is served anywhere. `soma law` exits 1 while a rule is owed.
 
-For the owner of the law, `soma doctor --program app.cell` (and `hints` in
+For the owner of the law, `soma check --unstated` (and `hints` in
 `soma law --json`) names each state that only `silent` signals change: it
 is changed by acts the law does not name. And `soma check` warns when many
 `exempt` share their words: an exemption is a judgment on one signal, and a
@@ -1957,14 +1991,16 @@ fact     = "Shop.close"
 `law.lock` holds that file like a law: a decision is not in force until
 the lock holds it, and a question reopens when the fact it answered
 changes. You do not write a decision and you do not lock: the answer is the
-owner's. **Nothing enforces that today**: `soma law --lock` runs for anyone,
-so an agent could answer in the owner's name and lock. The file is short
-and dated, and a change to it changes the fingerprint of the law — that is
-all that makes it visible. Whom a lock belongs to is a proposal (RFC 0005, not
-published yet), not decided. While a question is
-open, `soma next` does not hand out the rules and the holes that wait for
-it; when all that is left waits, it answers `question` and exits 3 — stop,
-and report the question.
+owner's. In a role, `soma law --lock` is refused (it is the owner's gesture,
+with `skeleton --freeze` and `--amend`). With no role it runs for anyone, and
+a role is not a security boundary: an agent with a shell could still answer
+in the owner's name and lock. The file is short and dated, and a change to
+it changes the fingerprint of the law — that is what makes it visible. Who
+may SIGN a lock is a proposal (RFC 0005, not published yet). While a
+question is open, `soma next` does not hand out the rules and the holes
+that wait for it; when all that is left waits, it answers `question` and
+exits 3 (in a role: `next: stop — waits for the owner`) — stop, and report
+the question.
 
 ## Several laws: a module is a law
 
@@ -1982,7 +2018,7 @@ A symbol is declared once; a law names, of another, only what a law it
 uses DIRECTLY exports; `uses` has no cycle; an action is never exported,
 and a rule is never about the action of another law (E0146–E0150). A
 second declaration of a symbol is a warning in editions 2026 and 2027.
-`soma law . --modules` judges the laws alone — it reads no skeleton — and
+`soma module` judges the laws alone — it reads no skeleton — and
 `soma law app.cell "ID"` gives the SUPPORT of a rule: the laws it touches.
 A rule that touches several lives in a law that uses the others. The rest
 — `skeleton X of Law`, what a cell may call and hear, what holds of the
@@ -2046,10 +2082,10 @@ other law of its support:
 - a sentence that says two acts of two modules is two rules, one in each
   law. The compiler cannot split a sentence; it refuses the shared debt.
 
-    soma law . --modules         # the laws alone: owns, exports, uses, order, defects
+    soma module                  # the laws alone: owns, exports, uses, order, defects (old name: law . --modules)
     soma migrate --modules       # a project written before: what it would say (writes nothing)
 
-`soma law <folder> --modules` reads no skeleton: it runs on a project that
+`soma module` (or `soma law <folder> --modules`) reads no skeleton: it runs on a project that
 has only its laws. Get it to "no defect", then have the laws locked: the
 cutting is fixed before any skeleton.
 
@@ -2106,7 +2142,7 @@ cells of that law, not by this module's: a signal owes its own law only.
 **The frontier** of a module is computed, never written: its signals
 another module calls, its events another module hears.
 
-    soma skeleton app.cell --frontier [Law]     # each one with its contract, and who uses it
+    soma module <Law> --frontier                # each one with its contract, and who uses it
     soma skeleton app.cell --amend              # says: "frontier of Invoice changed (…): Payment to verify again"
                                                 #    or: "frontier of Account unchanged: the change stays inside the module"
 
@@ -2155,7 +2191,7 @@ On the last line of `soma check`, zeros included:
 Listeners run when the event is emitted, inside the emitter's call. That
 is not changed here; it is measured.
 
-`soma law app.cell --graph` prints both graphs — what the laws declare,
+`soma module --graph` prints both graphs — what the laws declare,
 what the skeleton shows — and where they differ. The order of work comes
 from the declared one.
 
@@ -2382,6 +2418,10 @@ What you need to write the body of ONE signal from its brief
 `soma fill app.cell Cell.signal` (the body on stdin: the statements alone,
 or the whole `on …` form): it comes back checked. The whole
 language is `soma docs agent`; the skeleton rules are `soma docs skeleton`.
+In role `chair` (`soma docs roles`), `soma next` names the hole, a body
+`fill` refuses is not kept, and `next: stop — …` means report and wait:
+when the frame does not allow what the body needs, the frame is the
+architect's.
 
 ## The shape of an answer
 
@@ -2497,6 +2537,13 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 5.1.1: what a reading of the whole site against 5.1.0 found. In a role
+`soma describe --builtins` is `docs builtins` again (it was refused); the
+role that writes bodies is never handed what the skeleton does not state;
+`soma mcp --help` prints its help. The guides, the page for agents, the
+README, the skill and the AGENTS.md block say how an agent works in a role,
+and use the names of 5.1.
 
 Soma 5.1.0: the tools of an agent (RFC 0009). An agent works in a ROLE —
 `loi`, `squelette`, `chair`, `relecteur`, `refutateur` — taken by `--role`,
@@ -3337,6 +3384,20 @@ NOT COVERED:
   its condition is: the tag is a claim, backed by the tests written `under
   "R"`. (A rule with a formal reading is served by a guard derived from it:
   see ENFORCED.) A rule nobody wrote in a law is not checked at all.
+  `soma review "R"` (5.1) gives a reader the page of the rule and keeps the
+  verdict (`faithful`, `gap`, `doubtful`, `law-defect`) with the
+  fingerprint of the skeletons read — stale when one changes. The compiler
+  does not judge fidelity: it keeps the accounts of those who do.
+- **That an agent stays in its role.** A role (`soma --role chair`, 5.1)
+  shows an agent its commands, refuses the others and the owner's gestures
+  (`law --lock`, `skeleton --freeze`, `--amend`), and the hook says an edit
+  outside the role. It is an interface, not a security boundary: an agent
+  with a shell can still write a law or run the binary with no role. The
+  hook undoes nothing.
+- **What the journal says.** In a role each command adds a line to
+  `.soma/journal.jsonl` (`soma doctor --usage` reads it). It describes how
+  the tools were used, not the quality of the program; it is local, holds
+  no content of the program, and `[agent] journal = false` turns it off.
 - **A rule that says what always holds (`always …`) is monitored, not proven.**
   Its monitor is derived from the law and judged when a trace is played
   (`soma refute`), not on every write. A trace that does not refute it
@@ -3761,9 +3822,15 @@ program has no such route).
 | `soma run` | the handler returned | the handler raised, or the program does not check, or the handler name is unknown |
 | `soma serve` | (runs until stopped) | cannot start: port taken, check errors, bind failure |
 | `soma deploy` | provider CLI succeeded | the CLI is missing or failed (the Dockerfile is still generated) |
-| `soma docs`, `soma example` | printed | unknown topic / no match |
+| `soma docs` | printed | unknown topic / no match |
+| `soma next` | `complete` | something to do (`hole`, `check`, `law`…); 2 the program does not load; 3 all that is left waits for the owner (`question`, `laws`) |
+| `soma law` | every rule served, the lock as written | a rule owed or failing, or the laws differ from `law.lock`; 3 with `--questions` while one is open |
+| `soma fill` | the body was written and holds | the body was refused (with `--reject-on-error`, and always in a role: nothing written) |
+| `soma review` | the page printed, or the verdict kept | a verdict refused (a `gap` without its piece, signal, quote and case); an unknown rule |
 
-`--json` on `check`, `verify`, `test`, `describe`, `example` prints machine-readable stdout (also for a fatal error such as an unreadable file); diagnostics go to stderr. `soma verify --strict` turns every ⚠ into a failure.
+These are the codes **with no role**. In a role (`soma --role chair …`, `SOMA_ROLE`, `.soma/role`; [Roles](/guide/roles)) every agent command uses one table: 0 done, nothing to say against it; 1 a defect in what this role wrote, that it can correct (a hole is not a defect); 2 usage — an unknown command, option or target, or one outside the role; 3 stop — the rest waits for the owner (a question, a lock, a freeze) or the architect. `soma refute` keeps its own four verdicts. `soma next` exits 0 when it is complete.
+
+`--json` on `check`, `verify`, `test`, `skeleton`, `docs --example` prints machine-readable stdout (also for a fatal error such as an unreadable file); diagnostics go to stderr. `soma verify --strict` turns every ⚠ into a failure.
 
 ## HTTP answers for a raised error
 
@@ -3821,6 +3888,7 @@ Make `_migrate` idempotent (check before writing) and back up
 |---|---|
 | `SOMA_LLM_KEY` (or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) | the provider key for `think()`; without one `soma test` mocks and `soma serve` raises kind `llm` |
 | `SOMA_LLM_MOCK=echo` \| `fixed:<text>` \| `rules:<file.json>` | `think()` never reaches a provider (overrides `[agent] mock` in soma.toml); `soma serve` prints `llm: MOCK …` at start-up when the program calls think; an `echo` reply is cut at max_tokens (~4 characters per token) like a provider's, a `fixed:` reply over max_tokens raises kind `llm` as a scripted `mock think` does; `rules:` reads a JSON list of `{"match": "…", "cell": "…", "reply": …}` — the first rule whose `match` is in the prompt (and `cell` is the calling agent) answers, none: an echo |
+| `SOMA_ROLE=chair` | the role an agent works in (`loi`, `squelette`, `chair`, `relecteur`, `refutateur`); `--role` on the line comes first, the line of `.soma/role` after it ([Roles](/guide/roles)) |
 | `SOMA_LLM_MOCK_LATENCY_MS=2000` | a mocked `think()` waits that long (outside the lock in a `[task]` handler): tests concurrency and hordes offline |
 | `SOMA_LLM_RPM` / `SOMA_LLM_TPM` | provider limits (requests / tokens per minute) shared by every `think()` of the process — override `[agent] rpm` / `tpm`; 0 = none |
 | `SOMA_LLM_TIMEOUT_MS` | one provider round-trip cap (default 60 000) |
@@ -3887,7 +3955,7 @@ authentication: any local process can send an accepted event — firewall it.
 
 ## Persistence
 
-`[persistent]` slots and state-machine instances live in `.soma_data/soma.db` next to the `.cell` file (wherever the command is run from), shared by `soma serve` and `soma run`; `soma run --fresh` deletes it first (when other programs' cells also keep tables there, only this program's own tables are reset). `soma test` starts from empty storage every run. Back up the file; there is no migration tool — a renamed slot is a new, empty slot. Values round-trip exactly: an Int beyond 64 bits comes back as that Int, a variant as a variant, `()` as `()`. A write that does not fit the slot's declared value type (`Map<String, Int>` given a String or `1.0`; `Map<String, Pay>` given a plain map) is refused with kind `type` before it commits; an Int written to a `Float` slot is stored as a Float. One process holds one connection to the database and each handler runs inside `BEGIN IMMEDIATE … COMMIT`, which also serializes handlers across processes.
+`[persistent]` slots and state-machine instances live in `.soma_data/soma.db` next to the `.cell` file (wherever the command is run from), shared by `soma serve` and `soma run`; `soma run --fresh` deletes it first (when other programs' cells also keep tables there, only this program's own tables are reset). `soma test` starts from empty storage every run. In a role, `.soma/journal.jsonl` (one line a command, no program content) and `.soma/role` sit next to soma.toml: they belong to the machine, not the repository (`soma init --agent` adds `.soma/` to `.gitignore`). Back up the file; there is no migration tool — a renamed slot is a new, empty slot. Values round-trip exactly: an Int beyond 64 bits comes back as that Int, a variant as a variant, `()` as `()`. A write that does not fit the slot's declared value type (`Map<String, Int>` given a String or `1.0`; `Map<String, Pay>` given a plain map) is refused with kind `type` before it commits; an Int written to a `Float` slot is stored as a Float. One process holds one connection to the database and each handler runs inside `BEGIN IMMEDIATE … COMMIT`, which also serializes handlers across processes.
 
 ## Deploying on Linux
 
@@ -4099,12 +4167,14 @@ soma verify app.cell        # PROVE state machines + memory invariants
 soma test   app.cell        # run `cell test` assertions (assert / assert_fails)
 soma run    app.cell sig a  # execute a handler
 soma serve  app.cell -p 8080
-soma describe app.cell --faces      # token-cheap contract summary of every cell
-soma describe --builtins --json     # the exact builtin signatures (never guess)
+soma skeleton app.cell --index     # one line per cell: the map of the program
+soma docs builtins to_json         # the exact signature of a builtin (never guess)
 ```
 
-When unsure of a builtin's signature, run `soma describe --builtins` —
-do not guess. When unsure of a cell's API, run `soma describe --faces`.
+When unsure of a builtin's signature, run `soma docs builtins <name>` —
+do not guess. When unsure of a cell's API, run `soma skeleton app.cell Cell`.
+In a role (`soma docs roles`) `run` and `serve` are not yours: the loop is
+`soma next`, and what it names.
 
 ---
 
@@ -4237,7 +4307,7 @@ on mid(lo: Int, hi: Int) [native] {
 ```soma
 on mid(lo: Int, hi: Int) [native] { return idiv(lo + hi, 2) }   // 1, everywhere
 ```
-`soma check` warns on Int / Int in native handlers; `soma fix f.cell --native-idiv`
+`soma check` warns on Int / Int in native handlers; `soma check f.cell --fix --native-idiv`
 rewrites them (for code written when native `/` truncated). A `[native]`
 division by zero is an ordinary, `try`-catchable runtime error.
 
@@ -4335,7 +4405,9 @@ flesh Orders {
 A frame is closed: `reads` / `writes` slots, `moves` machine edges, `calls`
 other signals and effectful builtins (`now`, `random`, `think`, …), `emits`.
 A signal with no clause is pure. `soma skeleton app.cell Orders.place`
-prints what one signal may touch.
+prints what one signal may touch. The frame is the architect's: in role
+`chair`, fix the body, or stop and report that the frame does not allow
+what the body needs — never widen it yourself.
 
 ## 28. Structure goes in the `skeleton`, bodies in the `flesh`
 
@@ -4415,7 +4487,8 @@ flesh Desk {
     on close(id) { transition(id, "resolved", "closed")  return "closed" }
 }
 ```
-Name the source (three arguments), or list every edge into the target
+Name the source (three arguments) — in role `chair`, that is all you may
+do; adding an edge to the frame is the architect's — or list every edge into the target
 (`moves resolved -> closed, new -> closed`, or `moves * -> closed`).
 
 ## 31. A module is a law: what `uses`, `export` and `of` refuse
@@ -4464,3 +4537,36 @@ Calls go down, events go up. A warning is not a refusal: `a re-entrant
 flow`, `hears … and reaches a signal the law or a contract guards`, `holds
 a copy of what another module owns` are MEASURES, counted on the last line
 of `soma check` — report the numbers, do not silence them.
+
+## 32. In a role, a command outside the role is refused — stop, do not work around it
+
+```
+$ soma --role chair verify
+[chair] refused: verify is outside role "chair" (it is of squelette) — your commands: next, docs, skeleton, fill, check, test — stop and ask; soma next says what you can do now
+next: soma --role chair next
+
+$ soma --role chair law --lock
+[chair] refused: law --lock is the owner's gesture, not role "chair" — stop and ask; soma next says what you can do now
+```
+Exit 2. Do not drop `--role`, unset `SOMA_ROLE` or delete `.soma/role` to get
+past it: the refusal is the design saying the step is someone else's. Run
+what `next:` says; if it is not enough, stop and say what you needed.
+
+## 33. `next: stop` is an answer — report it and wait
+
+```
+[chair] next: stop — nothing for role chair on Shop.refundable
+  waits for the architect: the frame of Shop.refundable does not allow what its body needs (fill refused 2 times: …)
+next: stop — report the line above, then wait
+```
+Exit 3 when the rest waits for the owner or the architect; `complete`
+(exit 0) when everything of the role is done. Report the line as it is.
+Do not look for other work, and do not do the other layer's part.
+
+## 34. A body `fill` refuses is not kept
+
+In a role, `soma fill` checks the body and writes nothing when it is
+refused (`nothing was written`): the program stays what it was. Read the
+diagnostic, then the brief again (`next:` names it), and hand in a
+corrected body. Twice refused for going outside the frame, and `soma next`
+stops and names the architect (33).

@@ -245,7 +245,9 @@ fn check(ctx: &Ctx, line: &[String], rest: &[String]) -> Out {
     let Some(v) = parse(&stdout).filter(|v| v.get("error_count").is_some()) else {
         let mut out = Out::new("check", format!("the program does not load — {}", clip(stderr.lines().find(|l| l.starts_with("error")).unwrap_or(stderr.lines().next().unwrap_or("")), 80)));
         out.blocks = stderr.lines().map(|l| l.to_string()).collect();
-        out.exit = if code == 4 { 2 } else { 1 };
+        // a program that is not there is a usage error; one that does not parse is a defect to correct
+        let missing = !ctx.file.is_empty() && !std::path::Path::new(&ctx.file).exists();
+        out.exit = if code == 4 || missing { 2 } else { 1 };
         out.next = Next::Run("check".to_string(), "after correcting what is said above".to_string());
         return out;
     };
@@ -449,7 +451,8 @@ fn next_program(ctx: &Ctx, rest: &[String], role: &str) -> Out {
         }
     }
     // what the law holds against the STRUCTURE (a binding, a `maps`, a term) is not role chair's: a hole first, else the architect
-    if role == "chair" && kind == "law" && !reason.contains("test") {
+    // (and so is what the skeleton does not state, and what `verify` refuses: `verify` is not a command of role chair)
+    if role == "chair" && ((kind == "law" && !reason.contains("test")) || kind == "skeleton" || kind == "verify") {
         let (holes, _, _) = inner(&["holes".to_string(), ctx.file.clone(), "--json".to_string()], false);
         match parse(&holes).and_then(|h| h["holes"].as_array().and_then(|l| l.first().cloned())) {
             Some(first) => { kind = "hole"; target = first["signal"].as_str().unwrap_or("").to_string(); reason = "the next hole in the order they are written".to_string(); }

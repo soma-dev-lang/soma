@@ -5,6 +5,10 @@ What you need to write the body of ONE signal from its brief
 `soma fill app.cell Cell.signal` (the body on stdin: the statements alone,
 or the whole `on …` form): it comes back checked. The whole
 language is `soma docs agent`; the skeleton rules are `soma docs skeleton`.
+In role `chair` (`soma docs roles`), `soma next` names the hole, a body
+`fill` refuses is not kept, and `next: stop — …` means report and wait:
+when the frame does not allow what the body needs, the frame is the
+architect's.
 
 ## The shape of an answer
 

@@ -19,13 +19,13 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 - [llms-service.txt](https://soma-lang.dev/llms-service.txt): this file + [guarantees](https://soma-lang.dev/docs/guarantees.md) (proven / enforced / not covered) + [serving](https://soma-lang.dev/docs/serving.md) (routing, exposure, atomicity) + [operations](https://soma-lang.dev/docs/operations.md) (what kills the process, ports, exit codes, HTTP statuses, limits, Linux deploy) + every gotcha — what a service needs, ~100 KB
 - [llms-full.txt](https://soma-lang.dev/llms-full.txt): this file + full reference + every gotcha + every builtin, one fetch (~130 KB)
 - [llms-agents.txt](https://soma-lang.dev/llms-agents.txt): LLM agents — tools, capabilities, [task], hordes, budgets, mocks (`soma docs agents`); [llms-native.txt](https://soma-lang.dev/llms-native.txt): the `[native]` vocabulary, limits and costs (`soma docs native`)
-- [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--law`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
+- [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--module`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
 - [llms-law.txt](https://soma-lang.dev/llms-law.txt): business rules outside the code — the `.law` file, `realizes` / `under` / `exempt`, `soma law` (`soma docs law`); several laws: a module is a law — `uses` / `export` in the law, `skeleton X of Law` ([llms-modules.txt](https://soma-lang.dev/llms-modules.txt), `soma docs modules`); an agent in a ROLE — `soma --role chair next`, verdict first, `next:` last ([llms-roles.txt](https://soma-lang.dev/llms-roles.txt), `soma docs roles`)
 - before WRITING a layer, its one-screen page: `soma docs law --brief` ([llms-law-brief.txt](https://soma-lang.dev/llms-law-brief.txt)), `soma docs skeleton --brief` ([llms-skeleton-brief.txt](https://soma-lang.dev/llms-skeleton-brief.txt)), `soma docs flesh`; `soma init --law demo`: a whole project under a law to imitate
 - [llms-releases.txt](https://soma-lang.dev/llms-releases.txt): what each release changed, newest first (`soma docs releases`)
 - [docs/robotics.md](https://soma-lang.dev/docs/robotics.md): 100 robotics robustness scenarios, reproduction commands and limits; offline with `soma docs robotics`; [cases/orbite-core/README.md](https://soma-lang.dev/cases/orbite-core/README.md): a 1,923-line protocol whose 13 rules are proven on the full program in 2 s, and [cases/orbite/README.md](https://soma-lang.dev/cases/orbite/README.md): the 69,000-line system 20 agents wrote around it ([orbite.tar.gz](https://soma-lang.dev/cases/orbite/orbite.tar.gz))
 - [agent.md](https://soma-lang.dev/agent.md): drop-in AGENTS.md / CLAUDE.md block for a project that uses Soma; [skill/SKILL.md](https://soma-lang.dev/skill/SKILL.md): the loop as a short agent skill — `soma init --agent` writes both into a project with the hook that runs `soma check` after every edit; `soma doctor` says when they are not the binary's
-- [builtins.json](https://soma-lang.dev/builtins.json): every builtin with its exact signature (from `soma describe --builtins --json`) — never guess one
+- [builtins.json](https://soma-lang.dev/builtins.json): every builtin with its exact signature (as `soma docs builtins` prints them) — never guess one
 - [gotchas.json](https://soma-lang.dev/gotchas.json): the mistakes models make, each with the real diagnostic and the fix
 - [corpus/domains.json](https://soma-lang.dev/corpus/domains.json): the domains (~3 KB) → one domain's index (~20 KB, summaries, each program's verify verdict and soma.toml)
 - [corpus/index.json](https://soma-lang.dev/corpus/index.json): 327 verified programs (id, title, features, url) — filter on `features`, then GET the `url` for the raw source. Per domain with summaries: `https://soma-lang.dev/corpus/<domain>/index.json`. Plain listing: [index.md](https://soma-lang.dev/corpus/index.md)
@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 5.1.0 (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 5.1.1 (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -54,22 +54,22 @@ soma verify app.cell     # prove state machines + memory invariants
 soma test   app.cell     # run `cell test` assertions (assert/assert_fails)
 soma run    app.cell sig arg1 arg2
 soma serve  app.cell -p 8080
-soma describe app.cell --faces       # contract summary of every cell
-soma describe --builtins --json      # exact builtin signatures — never guess
-soma fix    app.cell                 # auto-repair common check errors
-soma fix --edition 2027 app.cell     # move a program to edition 2027: the mechanical rewrites, soma.toml, then what is left to decide
+soma skeleton app.cell --json        # contract summary of every cell
+soma docs builtins to_json           # an exact builtin signature — never guess
+soma check app.cell --fix            # auto-repair common check errors
+soma migrate --edition 2027 app.cell # move a program to edition 2027: the mechanical rewrites, soma.toml, then what is left to decide
 soma eval   app.cell --handler classify --dataset cases.jsonl   # grade a handler on {"input", "expected"} cases; names regressions
 soma lsp                             # language server (stdio): check diagnostics on open / save, formatting
 soma fmt    app.cell                 # canonical layout (indentation, blank lines); `soma fmt . --check` in CI
-soma explain E0110                   # what a diagnostic code means (codes are stable; `soma explain` lists them)
+soma docs E0110                      # what a diagnostic code means (codes are stable; `soma explain` lists them)
 soma verify --attest out.json app.cell   # the proof as a file: sources + toolchain hashed, each property proven / runtime-checked;
                                          # a reviewer runs `soma verify --check-attestation out.json`
 soma docs agent                      # this file, offline, from the binary
 soma docs guarantees|serving|operations   # proofs, HTTP rules, what goes wrong — offline too
 soma docs agents|native|skeleton|releases   # LLM agents, the [native] vocabulary, large programs skeleton-first, what each release changed
 soma embed app.cell                  # the program as a library: one JSON call per line; packages/python (`import soma`) and packages/npm use it
-soma example invariant state_machine # verified programs with those features;
-soma example <id>                    #   …and the source of one
+soma docs --example invariant state_machine # verified programs with those features;
+soma docs --example <id>             #   …and the source of one
 soma init myapp                      # app.cell + soma.toml + AGENTS.md, the skill, the check hook
 ```
 Work in that order. `check` is cheap and catches most mistakes before
@@ -85,7 +85,7 @@ a frame — `reads a` / `writes a` / `moves s -> t` / `calls f, Cell.g, think`
 that does anything its frame does not say. A signal no flesh fills is a hole.
 ```
 soma skeleton app.cell                # the map: structure + frames, no bodies (plain cells too: frames inferred)
-soma holes    app.cell                # signals with no body yet, in the order to write them
+soma next     app.cell --list         # signals with no body yet, in the order to write them
 soma skeleton app.cell Cell.signal    # the brief for ONE body: its slots, edges, and what it may call
 soma skeleton app.cell --freeze       # skeleton.lock: the structure then changes only with --amend
 soma init --skeleton myapp            # a starter laid out this way; then `soma next` / `soma fill app.cell Cell.signal` (one body, on stdin)
@@ -99,7 +99,7 @@ The skeleton says what the code MAY do; the law says what the business
 REQUIRES: a `.law` file of terms and rules that names no code, written and
 locked by a person. You align the code on it (`realizes Term` on a signal,
 `under "ID"` on the `require` or the test that serves a rule) and never
-edit it. `soma law app.cell --todo` is the work list — start there;
+edit it. `soma next` hands out the work (`soma law app.cell --todo`: the whole list);
 `soma docs law` (https://soma-lang.dev/llms-law.txt) has the clauses. A rule with a formal reading (`requires Payment(h, n): not frozen(h)`) is served by a guard DERIVED from it — `maps` and `realizes Action(args)` in the skeleton; you do not write that refusal.
 
 ## Cell anatomy

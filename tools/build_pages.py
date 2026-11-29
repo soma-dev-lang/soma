@@ -1048,11 +1048,26 @@ def build_cli(site):
         site.write(f"cli/{c}", f"soma {c}", body, f"The soma {c} command of the Soma programming language: {d}",
                    crumbs=[("/cli/", "Command line")], side=site.section_nav("Commands", items, f"/cli/{c}"),
                    prev=items[k - 1] if k else None, nxt=items[k + 1] if k + 1 < len(items) else None)
+    # what `soma --help` prints (since 5.1: the eleven commands of an agent, the roles), and the names folded under them
+    shown = subprocess.run([site.soma, "--help"], capture_output=True, text=True).stdout.rstrip()
+    every = subprocess.run([site.soma, "help", "--all"], capture_output=True, text=True).stdout
+    folded = {}
+    for line in every.split("Folded names", 1)[-1].splitlines():
+        m = re.match(r"^\s{2}(\w+)\s{2,}(soma .+)$", line)
+        if m: folded[m.group(1)] = m.group(2).strip()
+    agent = [c for c in ("next", "docs", "law", "module", "skeleton", "check", "verify", "test", "fill", "review", "refute")]
     body = '<p class="lede">The <code>soma</code> binary is the compiler, the checker, the verifier, the test runner, the HTTP server and the language server.</p>'
-    body += console("soma --help", top.rstrip())
-    body += '<div class="table"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>' + "".join(
-        f'<tr><td><a href="/cli/{c}"><code>soma {c}</code></a></td><td>{inline(d)}</td></tr>' for c, d in cmds) + "</tbody></table></div>"
-    site.write("cli/", "Command line", body, "Every command of the soma binary: run, serve, check, verify, test, skeleton, holes, explain and more.",
+    body += console("soma --help", shown)
+    body += ('<p>An agent needs eleven commands, one question each; in a <a href="/guide/roles">role</a> it sees the five to seven of its role. '
+             'The other names still run: each is folded under one of the eleven, or is an operation run by a person, a script or the harness '
+             '(<code>soma help --all</code>). The MCP server is <code>soma mcp</code>: the tools of the role it is started in.</p>')
+    def row(c, d):
+        note = f' <em>(folded: <code>{html.escape(folded[c])}</code>)</em>' if c in folded else ""
+        return f'<tr><td><a href="/cli/{c}"><code>soma {c}</code></a></td><td>{inline(d)}{note}</td></tr>'
+    head = '<div class="table"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>'
+    body += "<h2>For an agent</h2>" + head + "".join(row(c, d) for c, d in cmds if c in agent) + "</tbody></table></div>"
+    body += "<h2>Every other command</h2>" + head + "".join(row(c, d) for c, d in cmds if c not in agent) + "</tbody></table></div>"
+    site.write("cli/", "Command line", body, "Every command of the soma binary: the eleven an agent needs — next, docs, law, module, skeleton, check, verify, test, fill, review, refute — and the others.",
                crumbs=[("/cli/", "Command line")], side=site.section_nav("Commands", items))
 
 

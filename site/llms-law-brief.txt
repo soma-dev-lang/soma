@@ -36,7 +36,7 @@ signal may also say `realizes "ID"`: it then owes that one rule.)
 
 Every rule has a test that shows a case it refuses. `soma law app.cell`
 is the table: where each rule is served and how, its tests, and — in
-`soma doctor --program` — what the law does not name yet.
+`soma check --unstated` — what the law does not name yet. An agent drafting a law works in role `loi`: the lock is the owner's.
 
 Do not: write a rule in the code; edit a locked law to make a check pass;
 call a law complete while `soma law` shows a rule `unserved`.

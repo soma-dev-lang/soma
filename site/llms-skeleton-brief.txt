@@ -2,7 +2,7 @@
 
 Read this page, then write. `soma check` says what is wrong in a skeleton,
 not what is missing: one with no type, no invariant and no property checks.
-`soma doctor --program app.cell` is the mirror: run it before you call one done.
+`soma check --unstated` is the mirror: run it before you call one done.
 The whole guide: `soma docs skeleton`. A project to imitate: `soma init --law demo`.
 
 A skeleton states, in this order:
@@ -48,8 +48,8 @@ The last line of `soma check` is not "all good": it says what was NOT judged
 (rules in sentences, `silent` signals, a signal nobody calls, a second path,
 a held slot that can go stale). Read it before you say a skeleton is done.
 
-Then, in this order: `soma check` → `soma doctor --program` → `soma verify`
-→ `soma skeleton app.cell --freeze` (refused until the two pass). A change
+Then, in this order: `soma check` → `soma check --unstated` → `soma verify`
+→ `soma skeleton app.cell --freeze` (refused until the two pass; the owner's: in role `squelette`, `next` stops there). A change
 after the freeze is `--amend`, and it prints what changed: if you find
 yourself amending signal after signal, the skeleton is to be redone, not
 patched — say so.

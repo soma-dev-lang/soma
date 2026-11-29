@@ -187,12 +187,14 @@ soma verify app.cell        # PROVE state machines + memory invariants
 soma test   app.cell        # run `cell test` assertions (assert / assert_fails)
 soma run    app.cell sig a  # execute a handler
 soma serve  app.cell -p 8080
-soma describe app.cell --faces      # token-cheap contract summary of every cell
-soma describe --builtins --json     # the exact builtin signatures (never guess)
+soma skeleton app.cell --index     # one line per cell: the map of the program
+soma docs builtins to_json         # the exact signature of a builtin (never guess)
 ```
 
-When unsure of a builtin's signature, run `soma describe --builtins` —
-do not guess. When unsure of a cell's API, run `soma describe --faces`.
+When unsure of a builtin's signature, run `soma docs builtins <name>` —
+do not guess. When unsure of a cell's API, run `soma skeleton app.cell Cell`.
+In a role (`soma docs roles`) `run` and `serve` are not yours: the loop is
+`soma next`, and what it names.
 
 ---
 
@@ -325,7 +327,7 @@ on mid(lo: Int, hi: Int) [native] {
 ```soma
 on mid(lo: Int, hi: Int) [native] { return idiv(lo + hi, 2) }   // 1, everywhere
 ```
-`soma check` warns on Int / Int in native handlers; `soma fix f.cell --native-idiv`
+`soma check` warns on Int / Int in native handlers; `soma check f.cell --fix --native-idiv`
 rewrites them (for code written when native `/` truncated). A `[native]`
 division by zero is an ordinary, `try`-catchable runtime error.
 
@@ -423,7 +425,9 @@ flesh Orders {
 A frame is closed: `reads` / `writes` slots, `moves` machine edges, `calls`
 other signals and effectful builtins (`now`, `random`, `think`, …), `emits`.
 A signal with no clause is pure. `soma skeleton app.cell Orders.place`
-prints what one signal may touch.
+prints what one signal may touch. The frame is the architect's: in role
+`chair`, fix the body, or stop and report that the frame does not allow
+what the body needs — never widen it yourself.
 
 ## 28. Structure goes in the `skeleton`, bodies in the `flesh`
 
@@ -503,7 +507,8 @@ flesh Desk {
     on close(id) { transition(id, "resolved", "closed")  return "closed" }
 }
 ```
-Name the source (three arguments), or list every edge into the target
+Name the source (three arguments) — in role `chair`, that is all you may
+do; adding an edge to the frame is the architect's — or list every edge into the target
 (`moves resolved -> closed, new -> closed`, or `moves * -> closed`).
 
 ## 31. A module is a law: what `uses`, `export` and `of` refuse
@@ -552,3 +557,36 @@ Calls go down, events go up. A warning is not a refusal: `a re-entrant
 flow`, `hears … and reaches a signal the law or a contract guards`, `holds
 a copy of what another module owns` are MEASURES, counted on the last line
 of `soma check` — report the numbers, do not silence them.
+
+## 32. In a role, a command outside the role is refused — stop, do not work around it
+
+```
+$ soma --role chair verify
+[chair] refused: verify is outside role "chair" (it is of squelette) — your commands: next, docs, skeleton, fill, check, test — stop and ask; soma next says what you can do now
+next: soma --role chair next
+
+$ soma --role chair law --lock
+[chair] refused: law --lock is the owner's gesture, not role "chair" — stop and ask; soma next says what you can do now
+```
+Exit 2. Do not drop `--role`, unset `SOMA_ROLE` or delete `.soma/role` to get
+past it: the refusal is the design saying the step is someone else's. Run
+what `next:` says; if it is not enough, stop and say what you needed.
+
+## 33. `next: stop` is an answer — report it and wait
+
+```
+[chair] next: stop — nothing for role chair on Shop.refundable
+  waits for the architect: the frame of Shop.refundable does not allow what its body needs (fill refused 2 times: …)
+next: stop — report the line above, then wait
+```
+Exit 3 when the rest waits for the owner or the architect; `complete`
+(exit 0) when everything of the role is done. Report the line as it is.
+Do not look for other work, and do not do the other layer's part.
+
+## 34. A body `fill` refuses is not kept
+
+In a role, `soma fill` checks the body and writes nothing when it is
+refused (`nothing was written`): the program stays what it was. Read the
+diagnostic, then the brief again (`next:` names it), and hand in a
+corrected body. Twice refused for going outside the frame, and `soma next`
+stops and names the architect (33).

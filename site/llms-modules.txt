@@ -47,10 +47,10 @@ other law of its support:
 - a sentence that says two acts of two modules is two rules, one in each
   law. The compiler cannot split a sentence; it refuses the shared debt.
 
-    soma law . --modules         # the laws alone: owns, exports, uses, order, defects
+    soma module                  # the laws alone: owns, exports, uses, order, defects (old name: law . --modules)
     soma migrate --modules       # a project written before: what it would say (writes nothing)
 
-`soma law <folder> --modules` reads no skeleton: it runs on a project that
+`soma module` (or `soma law <folder> --modules`) reads no skeleton: it runs on a project that
 has only its laws. Get it to "no defect", then have the laws locked: the
 cutting is fixed before any skeleton.
 
@@ -107,7 +107,7 @@ cells of that law, not by this module's: a signal owes its own law only.
 **The frontier** of a module is computed, never written: its signals
 another module calls, its events another module hears.
 
-    soma skeleton app.cell --frontier [Law]     # each one with its contract, and who uses it
+    soma module <Law> --frontier                # each one with its contract, and who uses it
     soma skeleton app.cell --amend              # says: "frontier of Invoice changed (…): Payment to verify again"
                                                 #    or: "frontier of Account unchanged: the change stays inside the module"
 
@@ -156,7 +156,7 @@ On the last line of `soma check`, zeros included:
 Listeners run when the event is emitted, inside the emitter's call. That
 is not changed here; it is measured.
 
-`soma law app.cell --graph` prints both graphs — what the laws declare,
+`soma module --graph` prints both graphs — what the laws declare,
 what the skeleton shows — and where they differ. The order of work comes
 from the declared one.
 

@@ -149,8 +149,8 @@ implementations to measure against.
 loop converges. `soma check` catches undefined interpolation variables,
 unknown/ambiguous calls, and invalid invariants *before* runtime; error
 messages contain their own fix (`invalid transition: Placed → Delivered.
-Valid targets: [Accepted, Cancelled]`); `soma describe --builtins --json`
-and `--faces` give exact signatures so nothing is guessed. Start with
+Valid targets: [Accepted, Cancelled]`); `soma docs builtins <name>` and
+`soma skeleton app.cell Cell.signal` give exact signatures so nothing is guessed. Start with
 [`AGENT_GOTCHAS.md`](AGENT_GOTCHAS.md) — verified wrong→right pairs —
 and [`examples/corpus/`](examples/corpus/): **327 complete programs, every
 one passing `check` and `test`**, generated as LLM training data.
@@ -164,19 +164,35 @@ is proven before it is filled, and cannot be changed in passing:
 
 ```bash
 soma skeleton app.cell                 # the whole map — 9–20% of the source on the demo apps
-soma holes    app.cell                 # the signals with no body yet, in the order to write them
+soma next     app.cell --list          # the signals with no body yet, in the order to write them
 soma skeleton app.cell Orders.place    # the brief for one signal: all an agent needs in context
 soma skeleton app.cell --freeze        # from here on, the structure only changes on purpose
 ```
 See "Skeleton first" in [`site/llms.txt`](site/llms.txt) and [`SKELETON_DESIGN.md`](SKELETON_DESIGN.md).
 
+**Several laws, one module at a time** (5.0). A module is a law: it says
+which laws it `uses` and what it `export`s; a skeleton says `of` which law
+it is; `soma check` refuses a call to a module its law does not use, and
+`soma module app.cell Invoice` prints all there is to read for one module.
+See [`site/llms-modules.txt`](site/llms-modules.txt).
+
+**An agent in a role** (5.1). `soma --role chair …` (or `soma init --agent
+--role chair`) shows the agent the commands of the role that writes bodies
+and refuses the others — locking a law, freezing a skeleton; every answer
+starts with its verdict and ends with `next:`, the command to run, or
+`stop`. Five roles: `loi`, `squelette`, `chair`, `relecteur` (`soma
+review`: the page of a rule, and a reader's verdict kept), `refutateur`.
+`soma mcp` is the MCP server, with the tools of the role. A role is an
+interface, not a security boundary. See [`site/llms-roles.txt`](site/llms-roles.txt).
+
 Everything an agent needs is one command or one fetch away:
 
 ```bash
 soma docs agent                  # the language summary, embedded in the binary
-soma describe --builtins --json  # exact signatures — never guess
-soma example invariant state_machine      # verified programs with those features
-soma example <id>                # …and the source of one
+soma docs builtins <name>        # an exact signature — never guess
+soma docs --example invariant state_machine   # verified programs with those features
+soma docs --example <id>         # …and the source of one
+soma docs roles                  # an agent in a role: its commands, `next:`, the stop
 soma init myapp                  # app.cell + soma.toml + AGENTS.md, the skill and the check hook for the next agent
 ```
 
@@ -205,7 +221,7 @@ matrix = "^0.2"        # semver ranges, resolved to the highest match
 soma install           # → .soma_env/packages/, commit-pinned in soma.lock
 ```
 
-A package's API is its cells' `face` sections (`soma describe --faces`),
+A package's API is its cells' `face` sections (`soma skeleton --json`),
 and its proofs travel with it: `soma test` the installed package re-verifies
 its `cell test` assertions on *your* toolchain. The registry holds nine
 packages; [`matrix`](packages/matrix/) brings numpy-style linear algebra (inverse,
@@ -225,7 +241,7 @@ solve, lstsq, broadcasting helpers) in pure Soma — 43 self-proofs included.
 
 ## Honest status
 
-Soma is an experimental language (release: `soma 5.1.0`; see
+Soma is an experimental language (release: `soma 5.1.1`; see
 [the changelog](CHANGELOG.md) for what it adds and what it leaves out). The
 verifier proves state-machine and invariant properties per cell; a rule
 between two cells is proven when it is stated — a face contract

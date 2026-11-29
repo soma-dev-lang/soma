@@ -43,8 +43,9 @@ use registry::Registry;
       soma init --law demo           # a whole small project under a law, to imitate\n\n\
     For coding agents:\n  \
       soma docs agent                # the language, offline, for your context\n  \
-      soma describe --builtins --json   # exact signatures — never guess\n  \
-      soma example invariant state_machine    # verified programs to start from\n\n\
+      soma docs builtins <name>      # an exact signature — never guess\n  \
+      soma docs --example invariant state_machine   # verified programs to start from\n  \
+      soma --role chair next         # an agent in a role: its commands, `next:` last (soma docs roles)\n\n\
     Docs: https://soma-lang.dev   (agents: https://soma-lang.dev/llms-full.txt)")]
 #[command(after_help = "Examples:\n  \
     soma serve app.cell                     Start web server\n  \
@@ -302,7 +303,7 @@ enum Commands {
         /// With `Cell.signal`: the brief with every callee's frame and whole comment and every type unrolled to the end (by default: callees by their first sentence, types one level deep)
         #[arg(long)]
         full: bool,
-        /// The frontier of each module (RFC 0008), or of one law: its signals other modules call, with their contract, and its events other modules hear
+        /// The frontier of each module, or of one law (old name: `soma module <Law> --frontier`): its signals other modules call, with their contract, and its events other modules hear
         #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "LAW")]
         frontier: Option<String>,
         /// With `--index`: the perimeter of one law — its rules, the signals that serve or owe them, their cells, and the frontier (what they call outside, with its signature and whether it has a body)

@@ -32,11 +32,19 @@ question nobody had written down.
 
 ## Three layers, three owners
 
-| Layer | Holds | Written and reviewed by | Held by |
-|---|---|---|---|
-| Law | the terms and rules of the business, in sentences | the person who owns the rules | `law.lock` |
-| Skeleton | memory, invariants, state machines, each signal's frame | the architect | `skeleton.lock` |
-| Flesh | the handler bodies | the coding agent | `soma check` |
+| Layer | Holds | Written and reviewed by | The role of an agent that writes it | Held by |
+|---|---|---|---|---|
+| Law | the terms and rules of the business, in sentences | the person who owns the rules | `loi` — a draft; the owner locks | `law.lock` |
+| Skeleton | memory, invariants, state machines, each signal's frame | the architect | `squelette` — the owner freezes | `skeleton.lock` |
+| Flesh | the handler bodies | the coding agent | `chair` — one body at a time, and its tests | `soma check` |
+
+Two more roles write nothing of the program: `relecteur` reads a rule
+against the skeleton and keeps a verdict (`soma review`), `refutateur` plays
+traces against the rules that say what always holds (`soma refute`). An
+agent in a role sees its own commands, is refused the others and the
+owner's gestures (`--lock`, `--freeze`, `--amend`), and every answer ends
+with `next:` — the command to run, or `stop` (`soma docs roles`). A role is
+an interface, not a security boundary.
 
 Each layer is written before the one below it, and the compiler holds each
 to the one above: a body may only do what its frame says; a signal that
@@ -65,7 +73,7 @@ this method nobody has to.
 0. **Read the page of the layer before you write it**: `soma docs law
    --brief`, `soma docs skeleton --brief`, `soma docs flesh` — one screen
    each, what a good one contains. `soma check` says what is wrong; what is
-   MISSING is said by `soma doctor --program app.cell`. `soma init --law
+   MISSING is said by `soma check --unstated`. `soma init --law
    demo` is a whole project to imitate.
 1. **Write the law with its owner.** Terms, then rules, each with its
    source — and, where a rule can be said formally, its states, its actions
@@ -75,7 +83,7 @@ this method nobody has to.
    ask; do not write the rule yourself.
    **Several laws: the laws AND their graph.** A module is a law (`soma
    docs modules`): each says what it leans on (`uses Account`) and what it
-   lets the others name (`export entity …`). `soma law . --modules` judges
+   lets the others name (`export entity …`). `soma module` judges
    the laws alone, before any skeleton, until it says "no defect"; the
    owner locks. The cutting of the program is fixed here, by the law.
 2. **Write the skeleton.** Memory and its invariants, the state machines,
@@ -84,7 +92,7 @@ this method nobody has to.
    each state of the law. Run `soma
    verify` now — the lifecycle is proven before any body exists, and what
    the holes still owe to the law is counted, not refused. Look at it in
-   the mirror (`soma doctor --program app.cell`), then freeze it (`soma
+   the mirror (`soma check --unstated`), then freeze it (`soma
    skeleton app.cell --freeze` — refused until it checks and verifies).
    The last line of `verify` names the law it was given under.
    With several laws, ONE MODULE AT A TIME, from the bottom: `soma module
@@ -117,14 +125,21 @@ soma fill app.cell Cell.signal         # write that body (on stdin); it is check
 ```
 
 `next` can also say **stop**: when all that is left waits for an answer of
-the owner of the law, it answers `question` and exits 3. That is not a task:
-report the question, do not answer it in the code. (`soma law app.cell
+the owner of the law, it answers `question` and exits 3 (in a role:
+`next: stop — waits for the owner: …`, exit 3; and `stop — waits for the
+architect` when the frame of a hole does not allow what its body needs).
+That is not a task: report the line, and wait — do not answer it in the
+code, and do not look for other work. (`soma law app.cell
 --questions` lists them; the owner answers in the law or in
 `decisions.toml`, and locks.)
 
 `next` draws from an ordered queue: a gap in the agent's setup (`soma
-doctor`), an error of `check`, a failure of `verify`, what the law still
-asks, the next hole, a failing test — then `complete`. The order is the
+doctor`), a defect of the laws themselves (`laws`, exit 3: the owner's), an
+error of `check`, a failure of `verify`, what the law still asks, the next
+hole, a failing test — then `complete`; under several laws, in the lowest
+module not finished first. In a role the queue is the role's: the setup is
+one line (`setup:`), never the thing to do, and a role is never handed the
+work of another layer. The order is the
 method: nothing is built on a program that does not check, and no body is
 written while the structure is in doubt.
 
@@ -135,8 +150,8 @@ installs a hook that runs `soma check` after every edit of a `.cell`, a
 ## Rules of conduct
 
 - **Never guess.** A syntax, a builtin, a flag: ask the binary (`soma docs
-  flesh`, `soma describe --builtins --json`, `soma explain E0120`, `soma
-  example <features>`). It is at the version you run; your memory is not.
+  flesh`, `soma docs builtins <name>`, `soma docs E0120`, `soma docs
+  --example <features>`, `soma docs --find <word>`). It is at the version you run; your memory is not.
 - **Fix the body, not the layer above.** A frame error is answered in the
   body. Widening a frame, deleting an invariant, loosening a test or
   editing a law to make an error go away is a design change nobody
@@ -164,7 +179,7 @@ installs a hook that runs `soma check` after every edit of a `.cell`, a
 | `soma verify` | each state machine (reachability, deadlocks, liveness), handlers take only declared edges, bounded invariants, termination | anything the skeleton does not state; rules between cells that `soma.toml` does not state |
 | `soma law` | where each rule is served, by what (`proved` by a guarded edge, `checked` by a refusal — derived from the rule when it has a formal reading — `handled` by a marked branch), and its tests | for a rule that is only a sentence: that a refusal tagged `under "R"` refuses what R says — there the tag is a claim, and its tests are what back it |
 | `soma test` | the scenarios somebody thought of | the ones nobody thought of |
-| `soma refute`, `soma attack` | that a trace of accepted calls breaks a rule that says what always holds (`refuted`), or does not (`holds`) — judged by a monitor derived from the law, on a program named by its fingerprint | that a rule holds: a trace that does not refute proves nothing, and `attack` searches small traces only |
+| `soma refute`, `soma refute --search` | that a trace of accepted calls breaks a rule that says what always holds (`refuted`), or does not (`holds`) — judged by a monitor derived from the law, on a program named by its fingerprint | that a rule holds: a trace that does not refute proves nothing, and `attack` searches small traces only |
 
 The third line is a limit that depends on the rule. When the owner of the
 law gives a rule a formal reading (`requires Payment(h, n): not frozen(h)`),
@@ -198,9 +213,14 @@ toolchain holds a program to what was written, not to what was meant. So:
 - a simulated neighbour judges nothing unless it says what it is called
   with: `mock Cell.h for ("acct-1", _) reply` refuses another call;
 - **have it reread by someone who did not write it**, rule by rule, with
-  the instruction to look for the gap. A report is not a proof;
-- work **one law at a time** (`--law lois/x.law` on every command): a
-  perimeter you can read whole, instead of a program you can only count.
+  the instruction to look for the gap. `soma review "ID"` gives that reader
+  the page of one rule — its sentence in pieces, its states, the signals
+  that owe it — and keeps the verdict in `reviews/`, stale as soon as the
+  skeleton changes; `soma review` alone counts what was never read. A
+  verdict is not a proof;
+- work **one law at a time** (`--module <Law>` on every command; `soma
+  module <Law>` is all there is to read for it): a perimeter you can read
+  whole, instead of a program you can only count.
 
 ## For the person who answers for the program
 
@@ -218,4 +238,4 @@ layers: the part too large to review is the part the compiler holds to the
 parts you did review.
 
 More: `soma docs skeleton`, `soma docs law`, `soma docs flesh`, `soma docs
-guarantees`.
+modules`, `soma docs roles`, `soma docs guarantees`.

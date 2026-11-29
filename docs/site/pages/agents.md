@@ -20,7 +20,7 @@ curl -s https://soma-lang.dev/llms-full.txt
 curl -s https://soma-lang.dev/corpus/index.json   # filter on "features", then GET its "url"
 ```
 
-With the toolchain installed, none of this needs the network: `soma docs agent` prints the guide, `soma describe --builtins --json` the exact signatures, `soma example invariant state_machine` the verified programs that use both.
+With the toolchain installed, none of this needs the network: `soma docs agent` prints the guide, `soma docs builtins <name>` an exact signature, `soma docs --example invariant state_machine` the verified programs that use both, `soma docs --find <word>` where the documentation speaks of something.
 
 ## What Soma gives you
 
@@ -30,7 +30,8 @@ With the toolchain installed, none of this needs the network: `soma docs agent` 
 - **Large programs without the whole program in context.** Write the `skeleton` first. `soma skeleton app.cell Cell.signal` is a one-screen brief for one body, and `soma check` refuses a body that leaves its frame. [Skeleton first](/guide/skeleton).
 - **Business rules you cannot forget.** The rules live in a `.law` file their owner writes. A rule with a formal reading gives its refusal to every signal that performs the action: you do not write the check, and a new way to do the same thing does not pass `soma check` until it says what it is. The brief of a signal shows the rules it owes. [The law](/guide/law).
 - **One file is a whole service.** Contract, storage, lifecycle, handlers, HTTP routes and tests live in one cell; `soma serve app.cell` runs it.
-- **Nothing to guess.** The builtin table is generated from the compiler: [Builtins](/builtins/), or `soma describe --builtins --json`.
+- **Several laws, one module at a time.** A module is a law: `uses` and `export` in the law, `skeleton Invoices of Invoice` in the program. `soma module app.cell Invoice` is all there is to read to work in one — never the inside of a neighbour — and `soma check` refuses a call to a module the law does not use. [Modules](/guide/modules).
+- **Nothing to guess.** The builtin table is generated from the compiler: [Builtins](/builtins/), [/builtins.json](/builtins.json), or `soma docs builtins <name>`.
 - **A cage for the agents you build.** `cell agent` with a state machine and `set_budget(N)`: a lifecycle whose exits the compiler proves reachable, a token budget that stops the next call, tests that mock the model. [Agents](/guide/agents).
 
 ## The loop
@@ -54,6 +55,8 @@ soma fill app.cell Cell.signal         # write that body (on stdin); it comes ba
 ```
 
 `soma fill` cannot change a skeleton, another handler or a law; a body that does not parse writes nothing. [The method](/guide/method) says what each step establishes.
+
+**In a role.** Run as `soma --role chair …` (or after `soma init --agent --role chair`, which writes `.soma/role`), you see the six commands of the role that writes bodies and the binary refuses the others, the owner's gestures included. Every answer starts with its verdict and ends with `next:` — the exact command to run — or `next: stop — …` with what waits and for whom: report that line and wait. Exit codes are the same for every command: 0 done, 1 a defect you wrote, 2 usage or outside your role, 3 stop. The five roles — `loi`, `squelette`, `chair`, `relecteur`, `refutateur` — and what each may touch: [Roles](/guide/roles), or `soma docs roles`. A role is not a security boundary; it is what you are shown.
 
 ## A complete program
 
@@ -127,7 +130,7 @@ curl -s https://soma-lang.dev/corpus/index.json \
   | jq -r '.programs[] | select(.features | index("invariant") and index("state_machine")) | "\(.id)\t\(.title)"'
 ```
 
-`soma example invariant state_machine` does the same offline; `soma example <id>` prints the source.
+`soma docs --example invariant state_machine` does the same offline; `soma docs --example <id>` prints the source.
 
 ## Everything, machine-readable
 
@@ -143,6 +146,8 @@ curl -s https://soma-lang.dev/corpus/index.json \
 | [/corpus/index.json](/corpus/index.json) | Every verified program: id, title, features, lines, source URL. Per domain: [/corpus/domains.json](/corpus/domains.json). |
 | [/agent.md](/agent.md) | A drop-in `AGENTS.md` / `CLAUDE.md` block for a project that uses Soma. |
 | [/skill/SKILL.md](/skill/SKILL.md) | The loop as an agent skill, under 3 KB: what it leaves out, the installed binary serves (`soma docs <topic>`). |
+| `soma mcp` | The MCP server, in the binary: one tool `soma_<command>` per command of the role it is started in (`soma --role chair mcp`), each answering the command's `--json`. |
+| [/llms-roles.txt](/llms-roles.txt) · [/llms-modules.txt](/llms-modules.txt) | The tools of an agent (roles, `next`, `review`), and modules: `soma docs roles`, `soma docs modules`. |
 | [/version.json](/version.json) | The version this site was generated from, and the index of the above. |
 
 All of it is served with `Access-Control-Allow-Origin: *`.
@@ -153,7 +158,7 @@ All of it is served with `Access-Control-Allow-Origin: *`.
 |---|---|
 | The task has a lifecycle or a limit that must hold: payments, approvals, interlocks, quotas, escrow, votes, an agent workflow with a budget. | You need a large ecosystem: the registry holds nine packages ([/repo/index.json](/repo/index.json)), not thousands. |
 | The user will ask "how do you know it is correct?" and you want to answer with a verifier's output. | You need general-purpose speed: the interpreter walks the syntax tree; only numeric `[native]` handlers compile to Rust. |
-| A small self-contained HTTP service: one file, storage and tests included. | You need a guarantee between cells that you cannot state as a rule in `soma.toml`: verification is per cell otherwise. |
+| A small self-contained HTTP service: one file, storage and tests included. | You need a guarantee between cells that you can state neither as a rule of a law nor in `soma.toml`: verification is per cell otherwise. |
 
 Soma is experimental; [status](/status) says what that means.
 
@@ -163,6 +168,7 @@ Soma is experimental; [status](/status) says what that means.
 curl -fsSL https://soma-lang.dev/install.sh | sh
 soma init myapp && cd myapp        # app.cell, soma.toml, AGENTS.md, the skill, the hook that checks every edit
 soma init --agent                  # the same three agent files, in a project that exists
+soma init --agent --role chair     # …for an agent in one role: its block, its skill, and `.soma/role`
 soma doctor                        # are they this binary's? each gap with its command
 soma check app.cell && soma verify app.cell && soma test app.cell
 ```

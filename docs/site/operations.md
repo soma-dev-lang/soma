@@ -37,9 +37,15 @@ program has no such route).
 | `soma run` | the handler returned | the handler raised, or the program does not check, or the handler name is unknown |
 | `soma serve` | (runs until stopped) | cannot start: port taken, check errors, bind failure |
 | `soma deploy` | provider CLI succeeded | the CLI is missing or failed (the Dockerfile is still generated) |
-| `soma docs`, `soma example` | printed | unknown topic / no match |
+| `soma docs` | printed | unknown topic / no match |
+| `soma next` | `complete` | something to do (`hole`, `check`, `law`…); 2 the program does not load; 3 all that is left waits for the owner (`question`, `laws`) |
+| `soma law` | every rule served, the lock as written | a rule owed or failing, or the laws differ from `law.lock`; 3 with `--questions` while one is open |
+| `soma fill` | the body was written and holds | the body was refused (with `--reject-on-error`, and always in a role: nothing written) |
+| `soma review` | the page printed, or the verdict kept | a verdict refused (a `gap` without its piece, signal, quote and case); an unknown rule |
 
-`--json` on `check`, `verify`, `test`, `describe`, `example` prints machine-readable stdout (also for a fatal error such as an unreadable file); diagnostics go to stderr. `soma verify --strict` turns every ⚠ into a failure.
+These are the codes **with no role**. In a role (`soma --role chair …`, `SOMA_ROLE`, `.soma/role`; [Roles](/guide/roles)) every agent command uses one table: 0 done, nothing to say against it; 1 a defect in what this role wrote, that it can correct (a hole is not a defect); 2 usage — an unknown command, option or target, or one outside the role; 3 stop — the rest waits for the owner (a question, a lock, a freeze) or the architect. `soma refute` keeps its own four verdicts. `soma next` exits 0 when it is complete.
+
+`--json` on `check`, `verify`, `test`, `skeleton`, `docs --example` prints machine-readable stdout (also for a fatal error such as an unreadable file); diagnostics go to stderr. `soma verify --strict` turns every ⚠ into a failure.
 
 ## HTTP answers for a raised error
 
@@ -97,6 +103,7 @@ Make `_migrate` idempotent (check before writing) and back up
 |---|---|
 | `SOMA_LLM_KEY` (or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) | the provider key for `think()`; without one `soma test` mocks and `soma serve` raises kind `llm` |
 | `SOMA_LLM_MOCK=echo` \| `fixed:<text>` \| `rules:<file.json>` | `think()` never reaches a provider (overrides `[agent] mock` in soma.toml); `soma serve` prints `llm: MOCK …` at start-up when the program calls think; an `echo` reply is cut at max_tokens (~4 characters per token) like a provider's, a `fixed:` reply over max_tokens raises kind `llm` as a scripted `mock think` does; `rules:` reads a JSON list of `{"match": "…", "cell": "…", "reply": …}` — the first rule whose `match` is in the prompt (and `cell` is the calling agent) answers, none: an echo |
+| `SOMA_ROLE=chair` | the role an agent works in (`loi`, `squelette`, `chair`, `relecteur`, `refutateur`); `--role` on the line comes first, the line of `.soma/role` after it ([Roles](/guide/roles)) |
 | `SOMA_LLM_MOCK_LATENCY_MS=2000` | a mocked `think()` waits that long (outside the lock in a `[task]` handler): tests concurrency and hordes offline |
 | `SOMA_LLM_RPM` / `SOMA_LLM_TPM` | provider limits (requests / tokens per minute) shared by every `think()` of the process — override `[agent] rpm` / `tpm`; 0 = none |
 | `SOMA_LLM_TIMEOUT_MS` | one provider round-trip cap (default 60 000) |
@@ -163,7 +170,7 @@ authentication: any local process can send an accepted event — firewall it.
 
 ## Persistence
 
-`[persistent]` slots and state-machine instances live in `.soma_data/soma.db` next to the `.cell` file (wherever the command is run from), shared by `soma serve` and `soma run`; `soma run --fresh` deletes it first (when other programs' cells also keep tables there, only this program's own tables are reset). `soma test` starts from empty storage every run. Back up the file; there is no migration tool — a renamed slot is a new, empty slot. Values round-trip exactly: an Int beyond 64 bits comes back as that Int, a variant as a variant, `()` as `()`. A write that does not fit the slot's declared value type (`Map<String, Int>` given a String or `1.0`; `Map<String, Pay>` given a plain map) is refused with kind `type` before it commits; an Int written to a `Float` slot is stored as a Float. One process holds one connection to the database and each handler runs inside `BEGIN IMMEDIATE … COMMIT`, which also serializes handlers across processes.
+`[persistent]` slots and state-machine instances live in `.soma_data/soma.db` next to the `.cell` file (wherever the command is run from), shared by `soma serve` and `soma run`; `soma run --fresh` deletes it first (when other programs' cells also keep tables there, only this program's own tables are reset). `soma test` starts from empty storage every run. In a role, `.soma/journal.jsonl` (one line a command, no program content) and `.soma/role` sit next to soma.toml: they belong to the machine, not the repository (`soma init --agent` adds `.soma/` to `.gitignore`). Back up the file; there is no migration tool — a renamed slot is a new, empty slot. Values round-trip exactly: an Int beyond 64 bits comes back as that Int, a variant as a variant, `()` as `()`. A write that does not fit the slot's declared value type (`Map<String, Int>` given a String or `1.0`; `Map<String, Pay>` given a plain map) is refused with kind `type` before it commits; an Int written to a `Float` slot is stored as a Float. One process holds one connection to the database and each handler runs inside `BEGIN IMMEDIATE … COMMIT`, which also serializes handlers across processes.
 
 ## Deploying on Linux
 

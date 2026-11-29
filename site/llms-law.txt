@@ -12,6 +12,9 @@ Three artefacts, three reviewers:
 
 The law is written first, outside the code, and locked. The code is aligned
 on the law — never the reverse. You do not edit a `.law` file or `law.lock`.
+An agent that drafts a law works in role `loi` (`soma --role loi …`, `soma
+docs roles`): it writes the draft, `soma module` judges it, and the lock
+stays the owner's — refused in every role.
 
 ## The law: a file that names no code
 
@@ -233,14 +236,14 @@ rule "RMB-01" "The total refunded on a payment never exceeds the total captured"
 
 Its **monitor** is derived from that line and from the `maps` of its
 states. Nobody writes it — so nobody, and no agent, can write a lenient
-one. `soma monitor app.cell "RMB-01"` prints it; `soma law` says the rule is
+one. `soma refute app.cell --monitor "RMB-01"` prints it; `soma law` says the rule is
 `monitored`, and for a rule with no `always`, that it has no monitor.
 
 ```
 soma fingerprint app.cell                    # one sha256 per law, skeleton, flesh (by tokens), manifest, binary — and the program
 soma refute app.cell --trace t.trace         # play a trace from an empty state; judge every monitor after each call
 soma refute app.cell --trace t.trace --expect <program fingerprint>
-soma attack app.cell "RMB-01" --depth 3      # search small traces for one that refutes; finding none proves nothing
+soma refute app.cell --search "RMB-01" --depth 3   # search small traces for one that refutes; finding none proves nothing
 ```
 
 A trace is calls and nothing else — one `Cell.signal("literal", 42)` per
@@ -300,7 +303,7 @@ has no body, the same rule is not an error: it is an open obligation of the
 flesh, counted (`○ 12 rules of the law still owed by the flesh`), listed by
 `soma law --todo` (`Fund.indemnify owes "SAN-05"`) and shown in the brief
 of the hole (`owes "SAN-05" …`). So a skeleton under a law in sentences
-checks, and `soma verify`, `soma test`, `soma refute` and `soma attack` run
+checks, and `soma verify`, `soma test`, `soma refute` and `soma refute --search` run
 on it before any body exists — `VERIFY OK (skeleton — the holes above are
 open obligations, and 12 rules of the law still owed by the flesh)`. The
 day the body is written without serving the rule, E0130 is back.
@@ -309,22 +312,26 @@ day the body is written without serving the rule, E0130 is back.
 
 ```
 soma law app.cell             # each rule: source, where it is served and how, its tests, its status
-soma law app.cell --todo      # only what fails, as a numbered work list — start here (`soma next` hands them out one at a time)
+soma law app.cell --todo      # only what fails, as a numbered work list (`soma next` hands them out one at a time; in role `chair`, `next` is the work list)
 soma law app.cell "SAN-02"    # one rule: its terms and their definitions, every signal that realizes them
 soma law app.cell --json      # the same, for a program
 soma law app.cell --map       # the law and the program side by side: states and their maps, actions and their signals
 soma law app.cell --lock      # the owner of the law records it as reviewed (law.lock) — not you
-soma law app.cell --graph     # the laws together: what each depends on, an order of work, the cycles, the signals under no law
+soma module --graph           # the laws together: what each declares it uses, what the skeleton shows, an order of work
 ```
 
-With several laws, `--graph` says where to start. A law DEPENDS on another
-when one of its signals calls a signal of the other. The order of work puts
-a law after the laws it depends on; laws that depend on each other are a
-CYCLE and are worked — and frozen — together. The signals under no law are
-listed with the laws that call them: no rule is owed by them, so nothing
-holds them to one, and the last line of `soma check` counts them. `--json`:
-schema `soma.law.graph/1`. Then `soma skeleton app.cell --freeze --law
-lois/x.law` freezes one law at a time (see `soma docs skeleton`).
+With several laws, `soma module --graph` says where to start. When the
+laws say `uses` (5.0, `soma docs modules`), a law depends on the laws it
+declares; the graph shows beside it what the skeleton shows — the calls and
+the events heard — and names what is observed and not declared. The order
+of work comes from the declared graph, and `uses` has no cycle (E0148).
+With no `uses`, a law depends on another when one of its signals calls a
+signal of the other; laws that depend on each other are then a CYCLE,
+worked — and frozen — together, and the signals no rule is owed by are
+counted on the last line of `soma check` (`under no law`; `with no debt` in
+a project of modules). `--json`: schema `soma.law.graph/1`. Then `soma
+skeleton app.cell --freeze --module <Law>` freezes one law at a time — the
+owner's gesture (see `soma docs skeleton`).
 
 A test under a rule in a sentence may fail WITHOUT reaching the body: a
 guard derived from a formal rule runs first and refuses the call. `soma law
@@ -338,7 +345,7 @@ that realize its terms have no body), `incomplete` (a signal that realizes
 one of its terms does not serve it), `handled`, `checked`, `proved` — the
 weakest way it is served anywhere. `soma law` exits 1 while a rule is owed.
 
-For the owner of the law, `soma doctor --program app.cell` (and `hints` in
+For the owner of the law, `soma check --unstated` (and `hints` in
 `soma law --json`) names each state that only `silent` signals change: it
 is changed by acts the law does not name. And `soma check` warns when many
 `exempt` share their words: an exemption is a judgment on one signal, and a
@@ -378,14 +385,16 @@ fact     = "Shop.close"
 `law.lock` holds that file like a law: a decision is not in force until
 the lock holds it, and a question reopens when the fact it answered
 changes. You do not write a decision and you do not lock: the answer is the
-owner's. **Nothing enforces that today**: `soma law --lock` runs for anyone,
-so an agent could answer in the owner's name and lock. The file is short
-and dated, and a change to it changes the fingerprint of the law — that is
-all that makes it visible. Whom a lock belongs to is a proposal (RFC 0005, not
-published yet), not decided. While a question is
-open, `soma next` does not hand out the rules and the holes that wait for
-it; when all that is left waits, it answers `question` and exits 3 — stop,
-and report the question.
+owner's. In a role, `soma law --lock` is refused (it is the owner's gesture,
+with `skeleton --freeze` and `--amend`). With no role it runs for anyone, and
+a role is not a security boundary: an agent with a shell could still answer
+in the owner's name and lock. The file is short and dated, and a change to
+it changes the fingerprint of the law — that is what makes it visible. Who
+may SIGN a lock is a proposal (RFC 0005, not published yet). While a
+question is open, `soma next` does not hand out the rules and the holes
+that wait for it; when all that is left waits, it answers `question` and
+exits 3 (in a role: `next: stop — waits for the owner`) — stop, and report
+the question.
 
 ## Several laws: a module is a law
 
@@ -403,7 +412,7 @@ A symbol is declared once; a law names, of another, only what a law it
 uses DIRECTLY exports; `uses` has no cycle; an action is never exported,
 and a rule is never about the action of another law (E0146–E0150). A
 second declaration of a symbol is a warning in editions 2026 and 2027.
-`soma law . --modules` judges the laws alone — it reads no skeleton — and
+`soma module` judges the laws alone — it reads no skeleton — and
 `soma law app.cell "ID"` gives the SUPPORT of a rule: the laws it touches.
 A rule that touches several lives in a law that uses the others. The rest
 — `skeleton X of Law`, what a cell may call and hear, what holds of the

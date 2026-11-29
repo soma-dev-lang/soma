@@ -9,7 +9,7 @@ The installed `soma` binary carries the language at the version you run.
 Ask it, and never guess a syntax, a builtin or a flag. Before you WRITE a
 layer, read its one-screen page: `soma docs law --brief`, `soma docs
 skeleton --brief`, `soma docs flesh`. Before you call a skeleton done:
-`soma doctor --program app.cell` — what it does not state.
+`soma check --unstated` — what it does not state.
 
 ## The loop
 
@@ -29,12 +29,12 @@ A small program with no skeleton: edit, then `check` → `verify` → `test`.
 ## Never guess
 
 ```
-soma docs flesh                        # the syntax a body needs, one page
-soma describe --builtins --json        # the exact signature of every builtin
-soma explain E0080                     # a diagnostic code and its fix
-soma example invariant state_machine   # a verified program with these features
-soma law app.cell --todo               # what the law still asks of the code
-soma doctor                            # is this project's agent setup current?
+soma docs flesh             # the syntax a body needs
+soma docs builtins to_json  # the signature of a builtin
+soma docs E0080             # a diagnostic and its fix
+soma docs --example invariant state_machine  # verified programs
+soma law app.cell --todo    # what the law still asks
+soma doctor                 # is the agent setup current?
 ```
 
 ## What you do not edit
@@ -51,12 +51,13 @@ soma doctor                            # is this project's agent setup current?
 - `flesh` — writing one body from its brief
 - `skeleton` — large programs: skeleton, flesh, frames, holes, the lock
 - `law` — business rules outside the code: `realizes`, `under`, `exempt`
+- `modules` — several laws: `uses`, `export`, `skeleton X of Law`
+- `roles` — an agent in a role: its commands; `stop` = report, wait
 - `gotchas` — the mistakes models make, with the real diagnostic and the fix
 - `builtins` — every builtin, generated from the compiler
-- `agent` — the whole language in one summary (long: read a part, not all)
+- `agent` — the whole language (long: read a part)
 - `agents` — running LLM agents: tools, tasks, hordes, budgets, mocks
 - `native` — the `[native]` vocabulary and its limits
 - `guarantees` — what is proven, checked at run time, or not covered
 - `serving`, `operations` — `soma serve`, deployment, limits
-- `releases` — what each release changed
-- `reference` — the full reference
+- `releases`, `reference` — what each release changed; the full reference

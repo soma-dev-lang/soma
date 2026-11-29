@@ -481,3 +481,33 @@ fn the_hook_names_the_signal_whose_frame_changed() {
     let (out, code) = hook(&p, "chair", "app.cell");
     assert!(code == 2 && out.contains("the memory of `Shop`"), "{out}");
 }
+
+#[test]
+fn describe_builtins_is_docs_in_a_role_and_mcp_help_prints_help() {
+    let p = shop("builtins");
+    let (out, code) = soma(&p, &["--role", "chair", "describe", "--builtins", "--json"]);
+    assert!(code == 0 && out.contains("to_json"), "describe --builtins is `docs builtins`, a command of every role: {out}");
+    let (out, code) = soma(&p, &["--role", "chair", "describe", "--builtins"]);
+    assert!(code == 0 && out.contains("to_json("), "{out}");
+    // `--help` of the MCP server prints its help and waits for nothing
+    let (out, err, code) = run(&p, &["mcp", "--help"], &[], "");
+    assert!(code == 0 && format!("{out}{err}").contains("soma mcp"), "{out}{err}");
+}
+
+#[test]
+fn the_role_that_writes_bodies_is_never_handed_the_structure() {
+    // a skeleton that does not state what it should
+    let p = shop("structure");
+    let app = std::fs::read_to_string(p.join("app.cell")).unwrap();
+    std::fs::write(p.join("app.cell"), app.replace("        // Takes `n` cents on order `o`. Returns what is captured so far.\n", "")).unwrap();
+    let (plain, _) = soma(&p, &["next"]);
+    assert!(plain.starts_with("skeleton "), "the fixture: what the skeleton does not state comes first with no role: {plain}");
+    // no hole: it waits for the architect, and the role that writes bodies stops
+    let (out, code) = soma(&p, &["--role", "chair", "next"]);
+    assert!(code == 3 && out.contains("waits for the architect") && !out.contains("--freeze"), "{out}");
+    // one hole: the hole
+    let flesh = std::fs::read_to_string(p.join("lib/shop.cell")).unwrap();
+    std::fs::write(p.join("lib/shop.cell"), flesh.replace("    on close(o) {\n        transition(o, \"closed\")\n        return \"closed\"\n    }\n", "")).unwrap();
+    let (out, code) = soma(&p, &["--role", "chair", "next"]);
+    assert!(code == 0 && out.starts_with("[chair] next: fill Desk.close"), "{out}");
+}

@@ -102,7 +102,7 @@ The mason does not sign the plans. [Roles](/guide/roles): five of them, and what
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
-The current release is **Soma 5.1.0** ([release notes](/changelog/5.1.0)). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
+The current release is **Soma 5.1.1** ([release notes](/changelog/5.1.1)). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
 
 <style>
 .feat{display:block;margin:1.8rem 0 .4rem;border:1px solid var(--accent);border-radius:12px;padding:1.2rem 1.3rem;background:var(--panel);color:var(--fg)}
@@ -370,7 +370,7 @@ What the toolchain does with that:
 | a state machine | model-checks it: reachability, deadlocks, liveness, temporal properties; and checks that the bodies take only the declared transitions | a proof, for every input |
 | an invariant on memory | proves it when every write is bounded; otherwise checks it before each write commits | a proof, or a check at run time — the output says which |
 | a rule with a formal reading | derives its guard from the rule and the correspondence: nobody writes it, so nobody can write a lenient one | a check before every call |
-| a rule that says what always holds | derives a monitor; `soma refute` plays a trace of calls against it, `soma attack` searches for one | a refutation, or none found — which proves nothing, and says so |
+| a rule that says what always holds | derives a monitor; `soma refute` plays a trace of calls against it, `soma refute --search` looks for one | a refutation, or none found — which proves nothing, and says so |
 | a program | `soma fingerprint`: one hash for this law, this skeleton, this code, this binary | a claim anyone can replay |
 
 Soma does not claim a program is correct. It says what is proven, what is checked, and what is only exposed to refutation — and keeps the three apart. The reasoning: [the manifesto](/guide/manifesto), [guarantees](/guide/guarantees), [the method](/guide/method); the earlier question of distribution: [Scale as a type](/paper).
@@ -397,7 +397,7 @@ soma law app.cell        # each business rule: where the code serves it, its tes
 soma --role chair next   # in a role: its own commands, the verdict first, `next:` last
 soma review "SAN-02"     # the page of one rule for a reader, and where the verdict is kept
 soma doctor              # is this project's agent setup the binary's?
-soma explain E0028       # what a diagnostic means
+soma docs E0028          # what a diagnostic means
 soma docs agent          # the language guide, offline
 ```
 

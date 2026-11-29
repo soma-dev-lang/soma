@@ -147,6 +147,20 @@ NOT COVERED:
   its condition is: the tag is a claim, backed by the tests written `under
   "R"`. (A rule with a formal reading is served by a guard derived from it:
   see ENFORCED.) A rule nobody wrote in a law is not checked at all.
+  `soma review "R"` (5.1) gives a reader the page of the rule and keeps the
+  verdict (`faithful`, `gap`, `doubtful`, `law-defect`) with the
+  fingerprint of the skeletons read — stale when one changes. The compiler
+  does not judge fidelity: it keeps the accounts of those who do.
+- **That an agent stays in its role.** A role (`soma --role chair`, 5.1)
+  shows an agent its commands, refuses the others and the owner's gestures
+  (`law --lock`, `skeleton --freeze`, `--amend`), and the hook says an edit
+  outside the role. It is an interface, not a security boundary: an agent
+  with a shell can still write a law or run the binary with no role. The
+  hook undoes nothing.
+- **What the journal says.** In a role each command adds a line to
+  `.soma/journal.jsonl` (`soma doctor --usage` reads it). It describes how
+  the tools were used, not the quality of the program; it is local, holds
+  no content of the program, and `[agent] journal = false` turns it off.
 - **A rule that says what always holds (`always …`) is monitored, not proven.**
   Its monitor is derived from the law and judged when a trace is played
   (`soma refute`), not on every write. A trace that does not refute it

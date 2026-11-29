@@ -235,6 +235,7 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
     if typed == "doctor" && has(&opts, "--program") { agent = "check".to_string(); }
     if typed == "law" && (has(&opts, "--modules") || has(&opts, "--graph")) { agent = "module".to_string(); }
     if typed == "skeleton" && has(&opts, "--frontier") { agent = "module".to_string(); }
+    if typed == "describe" && has(&opts, "--builtins") { agent = "docs".to_string(); }
 
     // ── what a role refuses ──
     if let Some(role) = ctx.role.clone() {
@@ -254,7 +255,13 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
     }
 
     // ── front-only commands ──
-    if typed == "mcp" { crate::mcp::serve(&ctx); }
+    if typed == "mcp" {
+        if has(&opts, "--help") || has(&opts, "-h") {
+            println!("soma mcp — the MCP server of Soma, in the binary (JSON-RPC 2.0 over stdin and stdout, one message a line)\n\nUsage: soma [--role <ROLE>] mcp\n\nIts tools are `soma_<command>` for the commands of an agent — in a role, those of the role and no other — each answering the command's `--json`.\nA client starts it; it then reads requests on stdin until it closes. `soma docs roles` says more.");
+            std::process::exit(0);
+        }
+        crate::mcp::serve(&ctx);
+    }
     if typed == "doctor" && has(&opts, "--usage") { usage(&ctx); }
     if typed == "docs" {
         if let Some(word) = value_or_next(&opts, &pos, "--find") { docs_find(&ctx, &word); }
@@ -283,8 +290,8 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
     }
     if let Some(f) = &file { ctx.file = f.clone(); }
     // in a role a command that needs the program and finds none says so, once, in the role's shape
-    if file.is_none() && ctx.role.is_some() && WITH_FILE.contains(&typed.as_str()) && !(typed == "module" && pos.is_empty()) && !has(&opts, "--check-attestation") && !has(&opts, "--help") {
-        println!("[{}] {}: no program found — name it (`soma {} app.cell`), or say which it is in soma.toml: `[package] entry = \"app.cell\"`", ctx.role.clone().unwrap_or_default(), agent, typed);
+    if file.is_none() && ctx.role.is_some() && WITH_FILE.contains(&typed.as_str()) && !(typed == "module" && pos.is_empty()) && !has(&opts, "--check-attestation") && !has(&opts, "--help") && !(typed == "describe" && has(&opts, "--builtins")) {
+        println!("[{}] {}: no program found — name it (`soma {} app.cell`), or say which it is in soma.toml: `[package] entry = \"app.cell\"`", ctx.role.clone().unwrap_or_default(), agent, agent);
         println!("next: stop — tell whoever set this project up: the program is not named");
         std::process::exit(2);
     }

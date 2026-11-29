@@ -40,12 +40,17 @@ soma fill     app.cell Orders.place     # write that body (on stdin); it is chec
 soma docs flesh                         # the syntax a body needs, on one page
 soma docs skeleton --brief              # read BEFORE writing a skeleton (`law --brief`: a law)
 soma module app.cell Invoice            # several laws: all there is to read for ONE module (`soma docs modules`)
-soma doctor --program app.cell          # what a skeleton does not state: run before calling it done
+soma check --unstated                   # what a skeleton does not state: run before calling it done
 ```
 
 - One hole at a time, until `soma next` answers `complete`. If it answers
   `question` (exit 3), all that is left waits for the owner of the law:
   stop and report it — do not answer it in the code.
+- In a role (`soma --role chair …`, `SOMA_ROLE`, or `.soma/role` from
+  `soma init --agent --role chair`) you see your role's commands, the
+  others are refused (exit 2), and every answer ends with `next:` — run it
+  — or `next: stop — …`: report that line and wait. The roles: `loi`,
+  `squelette`, `chair`, `relecteur` (`soma review`), `refutateur` (`soma docs roles`).
 - A green check is not a faithful program: the last line of `soma check`
   says what was NOT judged. Report that line, not "no errors".
 - A body may only do what its signal's frame says (`reads` / `writes` /
@@ -64,10 +69,10 @@ soma doctor --program app.cell          # what a skeleton does not state: run be
 ## Never guess
 
 ```
-soma describe --builtins --json      # exact signature of every builtin
-soma describe app.cell --faces       # the contract of every cell
-soma explain E0080                   # a diagnostic code, with its fix
-soma example invariant state_machine # a verified program with these features
+soma docs builtins to_json           # the exact signature of a builtin
+soma docs E0080                      # a diagnostic code, with its fix
+soma docs --example invariant state_machine  # verified programs with these features
+soma docs --find held                # where the documentation speaks of a word
 soma docs                            # the topics; `method` and `gotchas` first
 ```
 
@@ -94,7 +99,3 @@ The rest, each with its real diagnostic: `soma docs gotchas`.
 ```
 curl -fsSL https://soma-lang.dev/install.sh | sh
 ```
-
-Roles: `soma --role <name> …` shows a role its own commands, refuses the others, and puts the verdict first and
-`next:` last — `loi` writes laws, `squelette` skeletons, `chair` bodies and tests, `relecteur` verdicts on rules
-(`soma review`), `refutateur` traces. `soma help --all` names every command.
