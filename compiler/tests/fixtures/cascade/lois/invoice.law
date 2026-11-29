@@ -1,0 +1,11 @@
+law Invoice
+uses Account
+
+export entity Invoice "An invoice."
+export term   Adjustment "A change of a line."
+action Validation(f: Invoice) "The validation of an invoice."
+
+rule "I-1" "An invoice is validated once"
+    about    Validation
+rule "I-2" "Every adjustment is journaled"
+    about    Adjustment

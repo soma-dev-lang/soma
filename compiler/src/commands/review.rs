@@ -198,8 +198,14 @@ pub fn cmd_review(path: &PathBuf, id: Option<&str>, verdict: Option<&str>, becau
     let owing: Vec<String> = status.map(|s| s.served.iter().map(|(w, _)| w.clone()).chain(s.missing.iter().cloned()).chain(s.exempt.iter().map(|(w, _)| w.clone())).filter(|w| w.contains('.') && !w.contains(' ')).collect::<BTreeSet<_>>().into_iter().collect()).unwrap_or_default();
     page.push(format!("\nthe signals that owe it ({}){}:", owing.len(), status.map(|s| format!(" — status {}", s.status())).unwrap_or_default()));
     let o = super::modules::Opened { program: r.program.clone(), source: r.source.clone(), root: r.root.clone(), loaded: law::Loaded::default(), analysis: Default::default() };
+    let casc = crate::checker::cascade::Program::new(&r.program, &all);
     for who in &owing {
         for l in super::modules::contract(&o, &all, who, "  ") { page.push(l); }
+        // RFC 0010: what it sets off, two levels down
+        let tree = casc.tree(who, 2);
+        let drawn = crate::checker::cascade::render(&tree);
+        for l in drawn.lines().skip(1) { page.push(format!("      {}", l)); }
+        if !tree.children.is_empty() { page.push(format!("      cascade: {}", crate::checker::cascade::summary(&casc.tree(who, 64)))); }
         if let Some((cell, name)) = who.split_once('.') {
             if let Some(b) = all.iter().find(|s| s.cell.name == cell).and_then(|s| s.bones.iter().find(|b| b.name == name)) { for w in &b.frame.writes { slots.insert((cell.to_string(), w.clone())); } }
             if let Some((_, why)) = status.and_then(|s| s.exempt.iter().find(|(w, _)| w == who)) { page.push(format!("      exempt: {}", why)); }

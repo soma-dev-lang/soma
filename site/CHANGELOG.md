@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.2.0 — 2026-11-29
+
+The tools of the architect, asked by the field project after three attacks on its skeleton found most new defects in a path that crosses several modules. No command is added: the role `squelette` keeps its seven. Validation: 1,294 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,048 `.cell` files of the repository give the same verdict as with 5.1.1.
+
+- **What a call can set off: `soma skeleton app.cell Cell.signal --cascade`** (RFC 0010). The signals it calls, the events it emits and the signals that hear them, theirs in turn; each with its module, whether it is a query, a command or a listener, and the refusals it can raise (a derived guard, a contract, a `require` of its body); where a body exists, a call made under `try` (the refusal stops there), a call made in a loop (a listener under it hears the event once per turn), an event emitted before the last effect of its emitter. The last line counts the refusals that can reach the caller. `--depth N`, `--json` (`soma.cascade/1`). On the field project, the cascade of `Factures.valider` reaches the refusal `OVD-E02` at the end of the chain of the late fees, under a listener — the defect its readers had found by hand.
+- **A fallible listener is now exact, and the warning names the path.** A listener of another module's event is fallible when it can refuse with no `try` to stop it — the `require`s of the bodies on its way count, as the guards and contracts did; a call caught under `try` does not. The warning of `soma check` gives the path and the rule.
+- **The cascade where the architect already reads**: one line per signal and per listener in `soma module <Law> --frontier`; the events between modules in `soma module --graph`; two levels under each signal that owes a rule in `soma review`.
+- **`r.rule`**: the result of a `try` says which rule refused — a derived guard or a `require … under "ID"` — and `()` otherwise. A body can catch one rule and let another through.
+- **A local named like a memory slot of ANOTHER cell lost its writes** (a defect, silent): `let sorties = list()` then `sorties.push(x)` in a cell did nothing when another cell had a slot `sorties`. A slot of the cell itself, or a bare name from a test, is still a slot; a slot of another cell no longer is.
+- **`soma law --law <file>` left in its cache what a later `soma law` read as "not run"** (a defect): the cache is trusted only when it holds every test the run wants.
+- **A test file in `tests/` can `use` the program by its name** (`use app`), as one beside it can: the program is looked for up to the folder of soma.toml.
+- **Handing work to agents of a role**: `soma next --for <role>` reads the queue of another role; `soma next --wave` says what agents of the role can do at once (for `chair`, the holes none of whose callees is still a hole, one per cell; for `relecteur`, the rules with no verdict) and gives the line to hand each of them; `soma next --claim <name>` takes one item for that agent and keeps it until it is done, so that no two agents take the same. No command was added: the architect keeps its seven.
+
 ## 5.1.1 — 2026-11-29
 
 What a reading of every hand-written page of the site against the 5.1.0 binary found: three defects of the tools of an agent, and guides that did not say what 5.0 and 5.1 changed. The language does not change. Validation: 1,285 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,047 `.cell` files of the repository give the same verdict as with 5.1.0.

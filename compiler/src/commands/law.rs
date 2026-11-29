@@ -135,7 +135,9 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
             if !named.is_empty() { refused_first.insert(t.clone(), named); }
         }
     }
-    let known = cached.is_some();
+    // (a cache written for another perimeter — `--law` — does not hold every test wanted here: run them)
+    let known = cached.as_ref().is_some_and(|c| wanted.iter().all(|t| c["results"].get(t.as_str()).is_some()));
+    if !known { results.clear(); refused_first.clear(); }
     for file in files.iter().filter(|_| !known).cloned().collect::<Vec<_>>() {
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
         let here: Vec<&String> = wanted.iter().filter(|t| text.contains(&format!("cell test {} ", t)) || text.contains(&format!("cell test {}{{", t))).collect();

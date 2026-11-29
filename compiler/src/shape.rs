@@ -110,6 +110,7 @@ pub fn run(ctx: &Ctx, agent: &str, typed: &str, line: &[String], rest: &[String]
         "check" if typed == "check" && !flag(rest, "--unstated") && !flag(rest, "--fix") && !flag(rest, "--target") => check(ctx, line, rest),
         "verify" => verify(ctx, line, rest),
         "test" => test(ctx, line, rest),
+        "next" if typed == "next" && flag(rest, "--wave") => wave(ctx, rest),
         "next" if typed == "next" && !flag(rest, "--list") => next(ctx, rest),
         "next" => list(ctx, line),
         "law" if typed == "law" => law(ctx, line, rest),
@@ -400,13 +401,91 @@ fn brief_size(ctx: &Ctx, signal: &str) -> usize {
     tokens(&stdout).min(budget_of(ctx, "brief"))
 }
 
+// ── handing work to agents (RFC 0010): claims and waves ──
+
+fn claims_path(ctx: &Ctx) -> Option<std::path::PathBuf> { ctx.root.as_ref().map(|r| r.join(".soma").join("claims.json")) }
+
+/// target -> the agent that took it
+fn claims(ctx: &Ctx) -> BTreeMap<String, String> {
+    claims_path(ctx).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_claims(ctx: &Ctx, c: &BTreeMap<String, String>) {
+    if let Some(p) = claims_path(ctx) { let _ = std::fs::create_dir_all(p.parent().unwrap()); let _ = std::fs::write(p, serde_json::to_string_pretty(c).unwrap_or_default()); }
+}
+
+/// The holes that can be written at once: none of the holes it calls is still open, and one a cell
+/// (a body is written into the flesh of its cell: two agents on one cell would write one file).
+fn hole_wave(ctx: &Ctx) -> (Vec<String>, usize) {
+    let (holes, _, _) = inner(&["holes".to_string(), ctx.file.clone(), "--json".to_string()], false);
+    let v = parse(&holes).unwrap_or(json!({}));
+    let all: Vec<&Value> = v["holes"].as_array().into_iter().flatten().collect();
+    let open: BTreeSet<&str> = all.iter().filter_map(|h| h["signal"].as_str()).collect();
+    let mut cells: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::new();
+    for h in &all {
+        let who = h["signal"].as_str().unwrap_or("");
+        if h["after"].as_array().into_iter().flatten().any(|a| a.as_str().is_some_and(|a| open.contains(a) && a != who)) { continue; }
+        if cells.insert(h["cell"].as_str().unwrap_or("").to_string()) { out.push(who.to_string()); }
+    }
+    (out, all.len())
+}
+
+/// The item an agent takes: the one it already holds if it is still open, else the first free one
+/// of `candidates`; recorded. A claim on what is no longer open (done) is dropped.
+fn take(ctx: &Ctx, name: &str, open: &[String], candidates: &[String]) -> Option<String> {
+    let mut c = claims(ctx);
+    c.retain(|t, _| open.contains(t));
+    let mine = c.iter().find(|(_, n)| *n == name).map(|(t, _)| t.clone());
+    let pick = mine.or_else(|| candidates.iter().find(|t| !c.contains_key(*t)).cloned());
+    if let Some(t) = &pick { c.insert(t.clone(), name.to_string()); }
+    save_claims(ctx, &c);
+    pick
+}
+
+/// `soma next --wave`: what agents of a role can do at once, and the line to hand each of them.
+fn wave(ctx: &Ctx, rest: &[String]) -> Out {
+    let role = ctx.role.clone().unwrap_or_default();
+    let taken = claims(ctx);
+    let (items, total, what): (Vec<String>, usize, &str) = match role.as_str() {
+        "chair" => { let (w, t) = hole_wave(ctx); (w, t, "holes") }
+        "relecteur" => { let (rules, verdicts) = crate::commands::review::state(ctx); let open: Vec<String> = rules.iter().filter(|(id, _)| !verdicts.contains_key(id)).map(|(id, _)| id.clone()).collect(); let n = open.len(); (open, n, "rules with no verdict") }
+        _ => {
+            let mut out = Out::new("next", format!("a wave is handed to agents of role chair or relecteur — role {} has one queue, done in order", if role.is_empty() { "(none)" } else { &role }));
+            out.always.push(format!("  the holes: {} next --for chair --wave; the rules to read: {} next --for relecteur --wave", ctx.soma().replace(&format!(" --role {}", role), ""), ctx.soma().replace(&format!(" --role {}", role), "")));
+            out.exit = 2;
+            out.next = Next::Run("next".to_string(), String::new());
+            return out;
+        }
+    };
+    let free: Vec<&String> = items.iter().filter(|t| !taken.contains_key(*t)).collect();
+    let held = taken.keys().filter(|t| items.contains(t)).count();
+    let mut out = Out::new("next", format!("{} can be done at once by agents of role {} ({} open in all{})", plural(free.len(), "item", "items"), role, plural(total, what.trim_end_matches('s'), what), if held == 0 { String::new() } else { format!(", {} taken", held) }));
+    for t in &free { out.blocks.push(format!("  {}", t)); }
+    if role == "chair" { out.always.push("  (no hole here calls a hole still open, and one a cell: each agent writes the flesh of its own cell)".to_string()); }
+    let line = format!("soma --role {} next --claim <name>", role);
+    out.always.push(format!("  hand each agent this line, with its own name: `{}` — it takes one item and keeps it until it is done; run again, it takes the next", line));
+    out.data = json!({"role": role, "items": free, "open": total, "taken": taken, "command": line});
+    out.unit = "items";
+    out.next = if free.is_empty() { Next::Stop(format!("nothing to hand out now{}", if total > 0 { " — what is open waits for what it calls, or is taken" } else { "" })) }
+        else { Next::Run("next --claim <name>".to_string(), format!("start {} agent(s) of role {}, each with its own name", free.len(), role)) };
+    let _ = rest;
+    out
+}
+
 fn stop(out: &mut Out, exit: i32, lines: Vec<String>, what: &str) {
     out.exit = exit;
     for l in lines { out.always.push(format!("  {}", l)); }
     out.next = Next::Stop(what.to_string());
 }
 
+thread_local! {
+    /// `next --claim <name>`: the agent that takes what `next` hands out
+    static CLAIM: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 fn next(ctx: &Ctx, rest: &[String]) -> Out {
+    CLAIM.with(|c| *c.borrow_mut() = opt(rest, "--claim"));
     let role = ctx.role.clone().unwrap_or_default();
     let gaps = if ctx.role.is_some() { setup_gaps(ctx) } else { 0 };
     let setup = (gaps > 0).then(|| format!("setup: {} — the owner runs soma init --agent", plural(gaps, "gap", "gaps")));
@@ -465,6 +544,11 @@ fn next_program(ctx: &Ctx, rest: &[String], role: &str) -> Out {
             }
         }
     }
+    // `--claim`: an agent among several takes a hole of its own, before what all of them would share
+    if role == "chair" && opt(rest, "--claim").is_some() && !["load", "question", "laws"].contains(&kind) && !(kind == "check" && !reason.contains("hole")) {
+        let (wave, total) = hole_wave(ctx);
+        if total > 0 && !wave.is_empty() { kind = "hole"; }
+    }
     // the bodies and their tests are role chair's: for the role that writes skeletons they are what is left for others
     if role == "squelette" && kind == "law" && (reason.contains("fails") || reason.contains("has no test") || reason.contains("no body")) { kind = "hole"; }
     let questions = v["open_questions"].as_u64().unwrap_or(0) as usize;
@@ -500,6 +584,27 @@ fn next_program(ctx: &Ctx, rest: &[String], role: &str) -> Out {
             else {
                 set(&mut out, "waits_for", json!({"who": "owner", "what": "the skeleton is to be frozen"}));
                 stop(&mut out, 3, vec!["waits for the owner: the skeleton checks and verifies — it is to be frozen (soma skeleton --freeze)".to_string()], "report the line above, then wait");
+            }
+        }
+        "hole" if opt(rest, "--claim").is_some() => {
+            let name = opt(rest, "--claim").unwrap_or_default();
+            let (holes, _, _) = inner(&["holes".to_string(), ctx.file.clone(), "--json".to_string()], false);
+            let open: Vec<String> = parse(&holes).map(|h| h["holes"].as_array().into_iter().flatten().filter_map(|x| x["signal"].as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let (wave, _) = hole_wave(ctx);
+            match take(ctx, &name, &open, &wave) {
+                Some(t) => {
+                    let size = brief_size(ctx, &t);
+                    out.verdict = format!("fill {} — yours ({}): no other agent takes it", t, name);
+                    out.always.push(format!("  reading: 1 brief, ~{} tokens", size));
+                    set(&mut out, "target", json!(t));
+                    set(&mut out, "claimed_by", json!(name));
+                    out.next = Next::Run(format!("skeleton {}", t), "its brief: all the body needs".to_string());
+                }
+                None => {
+                    out.verdict = format!("stop — no hole free for {}", name);
+                    set(&mut out, "stop", json!(true));
+                    stop(&mut out, 0, vec![format!("{} open, all taken by other agents or waiting for a hole they call", plural(open.len(), "hole", "holes"))], "nothing for you now: report, and run `next --claim` again later");
+                }
             }
         }
         "hole" => {
@@ -577,7 +682,11 @@ fn next_law(ctx: &Ctx) -> Out {
 fn next_reader(ctx: &Ctx) -> Out {
     let (rules, verdicts) = crate::commands::review::state(ctx);
     let mut out = Out::new("next", String::new());
-    match rules.iter().find(|(id, _)| !verdicts.contains_key(id)) {
+    let open: Vec<String> = rules.iter().filter(|(id, _)| !verdicts.contains_key(id)).map(|(id, _)| id.clone()).collect();
+    // `--claim <name>`: a rule no other reader holds
+    let claimed = CLAIM.with(|c| c.borrow().clone()).map(|name| take(ctx, &name, &open, &open));
+    let pick = match &claimed { Some(t) => t.clone(), None => open.first().cloned() };
+    match pick.and_then(|p| rules.iter().find(|(id, _)| id == &p)) {
         Some((id, sentence)) => {
             let done = rules.iter().filter(|(id, _)| verdicts.contains_key(id)).count();
             out.verdict = format!("review \"{}\" — {} of {} rules have no verdict for this skeleton", id, rules.len() - done, rules.len());
@@ -625,7 +734,7 @@ fn next_refuter(ctx: &Ctx) -> Out {
 
 /// `soma next --list`: the queue of holes, lowest module first.
 fn list(ctx: &Ctx, line: &[String]) -> Out {
-    let mut args = strip(line, &["--full", "--json"], &[]);
+    let mut args = strip(line, &["--full", "--json", "--wave"], &["--for", "--claim"]);
     args.push("--json".to_string());
     let (stdout, stderr, _) = inner(&args, false);
     let Some(v) = parse(&stdout) else { let mut o = Out::new("list", "the program could not be read".to_string()); o.blocks = stderr.lines().map(|l| l.to_string()).collect(); o.exit = 1; return o; };
@@ -782,6 +891,21 @@ fn skeleton(ctx: &Ctx, line: &[String], rest: &[String]) -> Out {
         out.more = format!("{} skeleton --module <Law>   (or a cell: {} skeleton <Cell>)", ctx.soma(), ctx.soma());
         return out;
     };
+    if target.contains('.') && flag(rest, "--cascade") {
+        // what a call of it can set off: the summary is the verdict, the tree under the budget
+        let mut out = text(ctx, "brief", line, false);
+        if out.exit == 0 {
+            out.blocks.insert(0, out.verdict.clone());
+            let at = out.blocks.iter().position(|l| l.starts_with("refusals that can reach the caller")).unwrap_or(0);
+            out.verdict = format!("the cascade of {} — {}", target, out.blocks.get(at).cloned().unwrap_or_default());
+            if at > 0 { let line = out.blocks.remove(at); out.always.push(line); }
+            out.not_judged = "what a body does not do of what its frame allows: this is what CAN happen".to_string();
+            out.blocks.retain(|l| !l.starts_with("(on the frames"));
+        } else { out.exit = 2; }
+        out.more = format!("{} skeleton {} --cascade --full", ctx.soma(), target);
+        out.unit = "lines";
+        return out;
+    }
     if target.contains('.') {
         let mut out = text(ctx, "brief", line, false);
         out.more = format!("{} skeleton {} --full", ctx.soma(), target);

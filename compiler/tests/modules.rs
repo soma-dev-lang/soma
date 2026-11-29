@@ -371,7 +371,7 @@ fn a_flow_that_comes_back_a_listener_that_can_fail_and_a_copy_are_counted_not_re
     let (out, code) = soma(&d, &["check", "app.cell"]);
     assert_eq!(code, 0, "measured, not refused: {out}");
     assert!(out.contains("a re-entrant flow: calls and events leave these modules and come back") && out.contains("2 modules: Invoice ↔ Payment"), "{out}");
-    assert!(out.contains("`Payments.invoice_committed` hears `invoice_committed`, an event of another module, and reaches a signal the law or a contract guards (`Invoices.bill`)"), "{out}");
+    assert!(out.contains("`Payments.invoice_committed` hears `invoice_committed`, an event of another module, and can refuse (`guard I-1`): `Payments.invoice_committed → Invoices.bill` — guard I-1"), "{out}");
     assert!(out.contains("1 re-entrant flow, 1 fallible listener, 0 copies between modules"), "{out}");
     // a copy: Payment keeps what Invoice owns, declared `held`
     let app = three("", "", "", COMMITTED).replace("    memory { paid: Map<String, Bool> [persistent] }", "    memory {\n        paid: Map<String, Bool> [persistent]\n        held paid from Invoices.done by invoice_committed\n    }");

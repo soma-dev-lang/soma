@@ -1,0 +1,9 @@
+law Account
+
+export entity Account "An account."
+export state  frozen(Account): Bool "The account is frozen."
+action Closing(a: Account) "The closing of an account."
+
+rule "A-1" "A frozen account is not closed"
+    about    Closing
+    requires Closing(a): not frozen(a)

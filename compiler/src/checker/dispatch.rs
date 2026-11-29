@@ -548,6 +548,9 @@ pub(crate) fn collect_calls(stmts: &[Spanned<Statement>], out: &mut Vec<String>)
     visit_calls(stmts, &mut |name, _, _, _| out.push(name.to_string()));
 }
 
+/// The calls of an expression, for the cascades (RFC 0010).
+pub(crate) fn collect_calls_expr_pub(expr: &Expr, out: &mut Vec<String>) { collect_calls_expr(expr, out) }
+
 pub(super) fn collect_calls_expr(expr: &Expr, out: &mut Vec<String>) {
     visit_calls_expr(expr, Span::new(0, 0), &mut |name, _, _, _| out.push(name.to_string()));
 }

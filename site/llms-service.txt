@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 5.1.1 (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 5.2.0 (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -1510,6 +1510,9 @@ soma fill     app.cell Orders.place [--json] # write that ONE body (given on std
                                         #   no skeleton, no other handler, no law; a body that does not parse writes nothing
 soma verify   app.cell --summary        # only the ✗ and ⚠ lines, the count of ✓, the holes, the verdict
 soma verify   app.cell --properties     # only the properties soma.toml declares, one line each (✓ / ✗), and the verdict
+soma skeleton app.cell Orders.place --cascade [--depth N]   # what a call of it can set off: the calls, the events and who hears
+                                        #   them, theirs; each node's module and refusals, a call under try or in a loop, an event
+                                        #   emitted before the last effect; the refusals that can reach the caller (`soma docs roles`)
 soma skeleton app.cell Orders.place --full   # the brief with every callee's frame and whole comment, every type to the end
                                         #   (by default: of a callee its signature, its first sentence, its contract and the
                                         #   rules it refuses under; the callees' types one level deep)
@@ -2179,8 +2182,10 @@ On the last line of `soma check`, zeros included:
   back while a call is still running. An invariant of one of them is not
   established at the moment another reads it.
 - **fallible listener** — a signal that hears another module's event and
-  is, or reaches, a signal the law or a contract guards. When the guard
-  refuses, the listener fails and its emitter fails with it.
+  can refuse — a guard, a contract, a `require` of a body on its way —
+  with no `try` that stops it. When it refuses, the listener fails and its
+  emitter fails with it. The warning names the path and the rule; `soma
+  skeleton app.cell Cell.signal --cascade` draws the whole of it.
 - **copy between modules** — a `held` slot whose source is in another
   module, or a slot written by a signal that calls and emits nothing and
   that a module below calls. Nothing proves it equal to its original; a
@@ -2357,6 +2362,36 @@ queue is empty the answer is `stop`: report it and wait — an agent never
 looks for work to have something to show. In a role, a body `fill`
 refuses is not kept.
 
+## The architect, and the agents it starts
+
+The architect (role `squelette`) designs the skeleton and hands the rest to
+agents of other roles. Two needs, and no new command for them.
+
+**What a call can set off.** `soma skeleton app.cell Cell.signal --cascade`
+draws it: the signals called, the events emitted and who hears them, theirs
+in turn; each with its module, whether it is a query, a command or a
+listener, and what it can refuse; where a body exists, the calls made under
+`try`, the calls made in a loop, an event emitted before the last effect of
+its emitter. The last line counts the refusals that can reach the caller.
+`--depth N`, `--json`. The same appears where the architect already reads:
+the frontier of a module (`soma module <Law> --frontier`), the events
+between modules (`soma module --graph`), the page of a rule (`soma review`),
+and the warning of `soma check` on a listener that can make its emitter
+fail, which names the path and the rule. A `try` says which rule refused:
+`r.rule`.
+
+**Handing out the work.**
+
+    soma --role squelette next --for chair --wave   # what agents of role chair can do at once, and the line to hand them
+    soma --role chair next --claim ana              # what an agent runs: it takes one hole, keeps it until it is done
+    soma --role squelette next --for relecteur --wave   # the rules readers can take at once
+
+A wave of holes holds those none of whose callees is still a hole, one per
+cell — each agent writes the flesh of its own cell. Each agent is started
+with its role and the one line the wave gives, with its own name; it runs
+it again after each body. When nothing is free it is told to stop. Claims
+are kept in `.soma/claims.json`; a claim on what is done is dropped.
+
 ## `soma review`: the accounts of fidelity
 
 The compiler does not judge whether a rule in a sentence is faithfully
@@ -2405,6 +2440,7 @@ quality of the program.
 
 ## Not promised
 
+The cascade follows the frames: a body may do less than its frame allows.
 Seven commands a role is a working bound, not a demonstrated optimum: the
 journal is there to correct it. The budgets come from one program. A role
 prevents nothing. And nothing the binary could do was removed.
@@ -2537,6 +2573,16 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 5.2.0: the tools of the architect (RFC 0010), with no new command.
+`soma skeleton app.cell Cell.signal --cascade` draws what a call can set off —
+the calls, the events and who hears them, theirs in turn — with each node's
+module and refusals, a call under `try` or in a loop, an event emitted before
+the last effect, and the refusals that can reach the caller. A fallible
+listener is now exact, and the warning of `check` names the path and the rule.
+The cascade appears in `module --frontier`, `module --graph` and `review`. The
+result of a `try` says which rule refused: `r.rule`. To hand work to agents of
+a role: `next --for <role> --wave`, then each agent runs `next --claim <name>`.
 
 Soma 5.1.1: what a reading of the whole site against 5.1.0 found. In a role
 `soma describe --builtins` is `docs builtins` again (it was refused); the
@@ -4534,7 +4580,7 @@ skeleton Invoices of Invoice {            // law Invoice says `uses Account`
 }
 ```
 Calls go down, events go up. A warning is not a refusal: `a re-entrant
-flow`, `hears … and reaches a signal the law or a contract guards`, `holds
+flow`, `hears … and can refuse`, `holds
 a copy of what another module owns` are MEASURES, counted on the last line
 of `soma check` — report the numbers, do not silence them.
 

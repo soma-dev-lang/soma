@@ -264,22 +264,23 @@ pub fn analyse(program: &Program, loaded: &law::Loaded) -> Analysis {
         out.issues.push(Issue { kind: "module_flow", warning: true, span: Span { start: 0, end: 0 },
             message: format!("a re-entrant flow: calls and events leave {} and come back while a call is still running ({} module{}: {}; e.g. `{}`) — an invariant of one of these modules is not established where another reads it. Not refused: measured (`soma docs modules`)", if knot.len() == 1 { "this module" } else { "these modules" }, knot.len(), if knot.len() == 1 { "" } else { "s" }, knot.join(" ↔ "), example) });
     }
-    // …a listener that can fail, and its emitter with it
-    let guarded_actions: BTreeSet<&str> = laws.iter().flat_map(|l| l.rules.iter()).filter_map(|r| r.requires.as_ref().map(|f| f.action.as_str())).collect();
-    let guarded = |who: &str| frames.get(who).is_some_and(|(f, _, contract)| *contract || f.bindings.iter().any(|(a, _)| guarded_actions.contains(a.as_str())));
+    // …a listener that can fail, and its emitter with it (RFC 0010: on the cascade — a refusal a body
+    // catches under `try` stops there; what a body refuses with `require` counts, as the guards and contracts do)
+    let casc = crate::checker::cascade::Program::new(program, &all);
     for (e, ls) in &listeners {
         let emitters: Vec<&String> = frames.iter().filter(|(_, (f, _, _))| f.emits.contains(e)).map(|(w, _)| w).collect();
         for l in ls {
             let Some(m) = module(l.split('.').next().unwrap_or("")) else { continue };
             if !emitters.iter().any(|w| module(w.split('.').next().unwrap_or("")).is_some_and(|x| x != m)) { continue; }
-            let mut seen: BTreeSet<String> = BTreeSet::from([l.clone()]);
-            let mut todo = vec![l.clone()];
-            while let Some(x) = todo.pop() { for c in calls_of(&x) { if seen.insert(c.clone()) { todo.push(c); } } }
-            let hit: Vec<String> = seen.iter().filter(|x| guarded(x)).cloned().collect();
-            if hit.is_empty() { continue; }
+            let tree = casc.tree(l, 64);
+            let esc = crate::checker::cascade::escaping(&tree);
+            let Some((first, path, _)) = esc.first() else { continue };
+            let mut rules: Vec<String> = Vec::new();
+            for (r, _, _) in &esc { if !rules.contains(r) { rules.push(r.clone()); } }
             out.measure.fallible.push(l.clone());
             out.issues.push(Issue { kind: "module_flow", warning: true, span: frames.get(l).map(|x| x.1).unwrap_or(Span { start: 0, end: 0 }),
-                message: format!("`{}` hears `{}`, an event of another module, and reaches {} the law or a contract guards ({}): when the guard refuses, the listener fails and the signal that emitted `{}` fails with it. Not refused: measured", l, e, if hit.len() == 1 { "a signal".to_string() } else { format!("{} signals", hit.len()) }, list(&hit, 3), e) });
+                message: format!("`{}` hears `{}`, an event of another module, and can refuse ({}): `{}` — {}. When it refuses, the listener fails and the signal that emitted `{}` fails with it. Catch it under `try` where the design means it, or make the call before the event. Not refused: measured (`soma skeleton app.cell {} --cascade`)",
+                    l, e, list(&rules, 4), path.join(" → "), first, e, l) });
         }
     }
     // …and a copy: a slot of one module that holds what another owns

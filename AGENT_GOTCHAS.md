@@ -554,7 +554,7 @@ skeleton Invoices of Invoice {            // law Invoice says `uses Account`
 }
 ```
 Calls go down, events go up. A warning is not a refusal: `a re-entrant
-flow`, `hears … and reaches a signal the law or a contract guards`, `holds
+flow`, `hears … and can refuse`, `holds
 a copy of what another module owns` are MEASURES, counted on the last line
 of `soma check` — report the numbers, do not silence them.
 

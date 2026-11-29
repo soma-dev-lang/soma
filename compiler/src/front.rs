@@ -61,7 +61,7 @@ const FOLDED: [(&str, &str, &str); 11] = [
 /// The commands that take the program as their first argument.
 const WITH_FILE: [&str; 18] = ["check", "lint", "fix", "verify", "test", "next", "holes", "law", "skeleton", "module", "fill", "refs", "describe", "monitor", "attack", "refute", "review", "fingerprint"];
 /// Options followed by a value.
-const VALUED: [&str; 22] = ["--law", "--module", "--cell", "--affected", "--code", "--target", "--depth", "--trace", "--expect", "--out", "--verdict", "--because", "--piece", "--signal", "--quote", "--case", "--body-file", "--attest", "--check-attestation", "--only", "--stdlib", "--edition"];
+const VALUED: [&str; 24] = ["--for", "--claim", "--law", "--module", "--cell", "--affected", "--code", "--target", "--depth", "--trace", "--expect", "--out", "--verdict", "--because", "--piece", "--signal", "--quote", "--case", "--body-file", "--attest", "--check-attestation", "--only", "--stdlib", "--edition"];
 
 pub struct Ctx {
     pub role: Option<String>,
@@ -237,6 +237,14 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
     if typed == "skeleton" && has(&opts, "--frontier") { agent = "module".to_string(); }
     if typed == "describe" && has(&opts, "--builtins") { agent = "docs".to_string(); }
 
+    // `next --for <role>`: the queue of another role, read — the architect hands it to agents of that role
+    if typed == "next" {
+        if let Some(r) = value_of(&opts, "--for") {
+            if !ROLES.contains(&r.as_str()) { eprintln!("error: no role `{}` — the roles are {}", r, ROLES.join(", ")); std::process::exit(2); }
+            ctx.role = Some(r);
+            ctx.by_option = true;
+        }
+    }
     // ── what a role refuses ──
     if let Some(role) = ctx.role.clone() {
         if let Some((c, o)) = OWNER.iter().find(|(c, o)| *c == typed && (o.is_empty() || has(&opts, o))) {
@@ -326,7 +334,7 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
         _ => [vec![typed.clone()], rest.clone()].concat(),
     };
 
-    let shaped = !inner && (ctx.role.is_some() || ctx.budget.is_some() || (typed == "check" && (has(&rest, "--warnings") || has(&rest, "--code") || has(&rest, "--cell"))) || (typed == "test" && has(&rest, "--passed")));
+    let shaped = !inner && (ctx.role.is_some() || ctx.budget.is_some() || (typed == "next" && (has(&rest, "--wave") || has(&rest, "--claim"))) || (typed == "check" && (has(&rest, "--warnings") || has(&rest, "--code") || has(&rest, "--cell"))) || (typed == "test" && has(&rest, "--passed")));
     if shaped && AGENT.iter().any(|(c, _)| *c == agent) {
         crate::shape::run(&ctx, &agent, &typed, &line, &rest);
     }
@@ -511,7 +519,7 @@ pub fn role_page(role: &str, soma: &str) -> String {
              "A rule on the action of another law (E0150): an action is guarded by its own law.",
              "A sentence that says two acts of two modules: it is two rules, one in each law."],
             "`soma docs law --brief` before you write; `soma docs modules` for several laws."),
-        "squelette" => ("`next` → `module <Law>` (all there is to read) → write the skeleton `of <Law>` → `check` → `verify` → `next`.",
+        "squelette" => ("`next` → `module <Law>` (all there is to read) → write the skeleton `of <Law>` → `skeleton Cell.signal --cascade` on what crosses modules → `check` → `verify` → `next`. To hand the bodies out: `next --for chair --wave`, and start each agent with the line it gives.",
             "`next` says `stop`: the skeleton is the owner's to freeze. Or the law is silent or wrong: say what is missing, do not write the rule.",
             ["A call to a module the law does not use (E0156): remove it, or carry it to the owner as a missing `uses`.",
              "A signal that writes what a `maps` reads and says neither `realizes` nor `silent` (E0138).",

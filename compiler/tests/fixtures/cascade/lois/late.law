@@ -1,0 +1,8 @@
+law Late
+uses Invoice
+uses Account
+
+term Overdue "An invoice past its date."
+
+rule "L-1" "A named state exists in the configuration"
+    about Overdue

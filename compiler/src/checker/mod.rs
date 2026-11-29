@@ -31,6 +31,7 @@ pub mod guards;
 pub mod habits;
 pub mod law;
 pub mod modules;
+pub mod cascade;
 pub mod routes;
 pub mod cross_machine;
 pub mod runtime_section;

@@ -123,6 +123,36 @@ queue is empty the answer is `stop`: report it and wait — an agent never
 looks for work to have something to show. In a role, a body `fill`
 refuses is not kept.
 
+## The architect, and the agents it starts
+
+The architect (role `squelette`) designs the skeleton and hands the rest to
+agents of other roles. Two needs, and no new command for them.
+
+**What a call can set off.** `soma skeleton app.cell Cell.signal --cascade`
+draws it: the signals called, the events emitted and who hears them, theirs
+in turn; each with its module, whether it is a query, a command or a
+listener, and what it can refuse; where a body exists, the calls made under
+`try`, the calls made in a loop, an event emitted before the last effect of
+its emitter. The last line counts the refusals that can reach the caller.
+`--depth N`, `--json`. The same appears where the architect already reads:
+the frontier of a module (`soma module <Law> --frontier`), the events
+between modules (`soma module --graph`), the page of a rule (`soma review`),
+and the warning of `soma check` on a listener that can make its emitter
+fail, which names the path and the rule. A `try` says which rule refused:
+`r.rule`.
+
+**Handing out the work.**
+
+    soma --role squelette next --for chair --wave   # what agents of role chair can do at once, and the line to hand them
+    soma --role chair next --claim ana              # what an agent runs: it takes one hole, keeps it until it is done
+    soma --role squelette next --for relecteur --wave   # the rules readers can take at once
+
+A wave of holes holds those none of whose callees is still a hole, one per
+cell — each agent writes the flesh of its own cell. Each agent is started
+with its role and the one line the wave gives, with its own name; it runs
+it again after each body. When nothing is free it is told to stop. Claims
+are kept in `.soma/claims.json`; a claim on what is done is dropped.
+
 ## `soma review`: the accounts of fidelity
 
 The compiler does not judge whether a rule in a sentence is faithfully
@@ -171,6 +201,7 @@ quality of the program.
 
 ## Not promised
 
+The cascade follows the frames: a body may do less than its frame allows.
 Seven commands a role is a working bound, not a demonstrated optimum: the
 journal is there to correct it. The budgets come from one program. A role
 prevents nothing. And nothing the binary could do was removed.

@@ -1,0 +1,6 @@
+[package]
+name = "casc"
+entry = "app.cell"
+
+[law]
+files = ["lois/account.law", "lois/invoice.law", "lois/late.law"]

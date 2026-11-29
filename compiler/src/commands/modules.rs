@@ -142,6 +142,9 @@ pub fn cmd_frontier(path: &PathBuf, only: &str, json: bool) {
         std::process::exit(1);
     }
     let wanted: Option<String> = if only.is_empty() { None } else { Some(law_or_exit(&o.loaded, only).name.clone()) };
+    // RFC 0010: what each element of a frontier sets off, on one line
+    let casc = crate::checker::cascade::Program::new(&o.program, &all);
+    let cascade_of = |who: &str| crate::checker::cascade::summary(&casc.tree(who, 64));
     let mut doc: Vec<serde_json::Value> = Vec::new();
     if !json { println!("the frontier of each module — what other modules call or hear of it. Computed on the frames; skeleton.lock holds it with them.\n"); }
     for name in law::order(&o.loaded.laws) {
@@ -151,7 +154,7 @@ pub fn cmd_frontier(path: &PathBuf, only: &str, json: bool) {
         let exported: Vec<String> = o.loaded.laws.iter().find(|l| l.name == name).map(|l| l.exported.iter().cloned().collect()).unwrap_or_default();
         if json {
             doc.push(serde_json::json!({ "module": name, "exports": exported, "used_by": users,
-                "signals": items.iter().filter(|i| i.what == "signal").map(|i| serde_json::json!({"signal": i.name, "called_by": i.users, "contract": contract(&o, &all, &i.name, "").iter().map(|l| l.trim().to_string()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                "signals": items.iter().filter(|i| i.what == "signal").map(|i| serde_json::json!({"signal": i.name, "called_by": i.users, "contract": contract(&o, &all, &i.name, "").iter().map(|l| l.trim().to_string()).collect::<Vec<_>>(), "cascade": cascade_of(&i.name)})).collect::<Vec<_>>(),
                 "events": items.iter().filter(|i| i.what == "event").map(|i| serde_json::json!({"event": i.name, "heard_by": i.users})).collect::<Vec<_>>() }));
             continue;
         }
@@ -160,11 +163,15 @@ pub fn cmd_frontier(path: &PathBuf, only: &str, json: bool) {
         for i in items.iter().filter(|i| i.what == "signal") {
             println!("  signal, called by {}:", i.users.iter().cloned().collect::<Vec<_>>().join(", "));
             for l in contract(&o, &all, &i.name, "    ") { println!("{}", l); }
+            println!("    cascade: {}", cascade_of(&i.name));
         }
         for i in items.iter().filter(|i| i.what == "event") {
             let emitters: Vec<String> = all.iter().filter(|s| o.analysis.of.get(&s.cell.name) == Some(&name)).flat_map(|s| s.bones.iter().filter(|b| b.frame.emits.contains(&i.name)).map(move |b| format!("{}.{}", s.cell.name, b.name))).collect();
             let heard: Vec<String> = all.iter().filter(|s| o.analysis.of.get(&s.cell.name).is_some_and(|m| i.users.contains(m))).flat_map(|s| s.bones.iter().filter(|b| b.name == i.name).map(move |b| format!("{}.{}", s.cell.name, super::skeleton::bone_head(b).replacen("signal ", "", 1)))).collect();
             println!("  event `{}`, emitted by {} — heard by {}: {}", i.name, emitters.join(", "), i.users.iter().cloned().collect::<Vec<_>>().join(", "), heard.join(", "));
+            for h in all.iter().filter(|s| o.analysis.of.get(&s.cell.name).is_some_and(|m| i.users.contains(m))).flat_map(|s| s.bones.iter().filter(|b| b.name == i.name).map(move |b| format!("{}.{}", s.cell.name, b.name))) {
+                println!("    {} — {}", h, cascade_of(&h));
+            }
         }
         println!();
     }
@@ -343,6 +350,10 @@ pub fn graphs(o: &Opened) -> (Vec<String>, serde_json::Value) {
     if !o.analysis.measure.chosen { lines.push("no skeleton says `of`: nothing is observed yet.".to_string()); }
     lines.push(format!("observed and not declared: {}", if undeclared.is_empty() { "none".to_string() } else { undeclared.iter().map(|(a, b)| format!("{} → {} ({})", a, b, o.analysis.observed.get(&(a.clone(), b.clone())).map(|s| s.len()).unwrap_or(0))).collect::<Vec<_>>().join(", ") }));
     lines.push(format!("declared and not observed: {}", if unobserved.is_empty() { "none".to_string() } else { unobserved.iter().map(|(a, b)| format!("{} → {}", a, b)).collect::<Vec<_>>().join(", ") }));
+    // RFC 0010: the third graph — who emits, who hears, between modules
+    let events: Vec<String> = o.analysis.observed.iter().flat_map(|((a, b), sites)| sites.iter().filter(|s| s.contains(" hears ")).map(move |s| format!("{} ← {}: {}", a, b, s))).collect();
+    lines.push(format!("\nthe events between modules ({}) — a listener runs inside its emitter's call:", events.len()));
+    for e in &events { lines.push(format!("  {}", e)); }
     lines.push(format!("\nan order of work, from what the laws declare — a law after the laws it uses:\n"));
     for (i, n) in law::order(&o.loaded.laws).iter().enumerate() { lines.push(format!("  {:>2}. {}", i + 1, n)); }
     lines.push(String::new());
@@ -429,4 +440,31 @@ pub fn cmd_migrate(path: &PathBuf, json: bool) {
     }
     if !differ.is_empty() { println!("\nto decide first:"); for d in &differ { println!("    {}", d); } }
     println!("\nthen: `soma law . --modules` judges the laws alone; `soma check` the links between the cells.");
+}
+
+/// `soma skeleton app.cell Cell.signal --cascade`: what a call of it can set off (RFC 0010).
+pub fn cmd_cascade(path: &PathBuf, target: &str, depth: Option<usize>, json: bool) {
+    let o = open(path);
+    let all = frame::build(&o.program);
+    let c = crate::checker::cascade::Program::new(&o.program, &all);
+    if target.is_empty() || !c.has(target) {
+        let names: Vec<String> = all.iter().flat_map(|s| s.bones.iter().filter(|b| b.in_face).map(move |b| format!("{}.{}", s.cell.name, b.name))).collect();
+        let t = target.to_lowercase();
+        let mut near: Vec<&String> = names.iter().filter(|n| { let l = n.to_lowercase(); !t.is_empty() && (l.contains(&t) || t.contains(&l) || l.split('.').nth(1) == t.split('.').nth(1)) }).take(3).collect();
+        if near.is_empty() { near = names.iter().filter(|n| n.split('.').next() == t.split('.').next().map(|x| x).filter(|x| !x.is_empty()).map(|_| target.split('.').next().unwrap_or("")) ).take(3).collect(); }
+        eprintln!("{} — `soma skeleton app.cell Cell.signal --cascade`{}", if target.is_empty() { "the cascade is of one signal".to_string() } else { format!("no signal `{}`", target) },
+            if near.is_empty() { String::new() } else { format!("; the closest: {}", near.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")) });
+        std::process::exit(4);
+    }
+    let tree = c.tree(target, depth.unwrap_or(64));
+    let line = crate::checker::cascade::summary(&tree);
+    if json {
+        let esc: Vec<serde_json::Value> = crate::checker::cascade::escaping(&tree).into_iter().map(|(r, p, l)| serde_json::json!({"refusal": r, "path": p, "under_a_listener": l})).collect();
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"schema": "soma.cascade/1", "signal": target, "summary": line, "reaching_the_caller": esc,
+            "modules": crate::checker::cascade::modules_crossed(&tree), "tree": tree})).unwrap_or_default());
+        return;
+    }
+    print!("{}", crate::checker::cascade::render(&tree));
+    println!("{}", line);
+    println!("(on the frames, with what the bodies written so far show: a body may do less than its frame allows — this is what CAN happen)");
 }

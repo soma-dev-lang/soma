@@ -3143,11 +3143,17 @@ impl Interpreter {
                     // ("not_found", "invalid_transition", "invariant", …);
                     // detail: the message without its kind. `fail(r)` re-raises.
                     // under `soma serve` the client-safe texts (see try_texts)
-                    Err(ExecError::Runtime(e)) => { let (error, detail) = builtins::collection::try_texts(&e); Ok(map_from_pairs(vec![
+                    // rule: the rule of the law the refusal is for (a derived guard, a `require … under "ID"`),
+                    // else () — so that a body can catch one rule and let another through (RFC 0010)
+                    Err(ExecError::Runtime(e)) => { let (error, detail) = builtins::collection::try_texts(&e);
+                        let full = e.to_string();
+                        let rule = full.find("rule \"").and_then(|i| full[i + 6..].split('"').next().map(|r| r.to_string())).filter(|r| !r.is_empty());
+                        Ok(map_from_pairs(vec![
                         ("value".to_string(), Value::Unit),
                         ("error".to_string(), Value::String(error)),
                         ("kind".to_string(), Value::String(e.kind())),
                         ("detail".to_string(), Value::String(detail)),
+                        ("rule".to_string(), rule.map(Value::String).unwrap_or(Value::Unit)),
                     ])) }
                     Err(ExecError::Return(val)) => Err(ExecError::Return(val)),
                     Err(ExecError::Break) => Err(ExecError::Break),
@@ -6701,7 +6707,10 @@ impl Interpreter {
     /// "List" / "Map" when `name` is a memory slot of `cell_name` (or, for
     /// cells without a declaration in scope, of any cell), else None.
     pub(crate) fn slot_kind(&self, cell_name: &str, name: &str) -> Option<&'static str> {
-        if !self.storage.contains_key(name) && !self.storage.contains_key(&format!("{}.{}", cell_name, name)) {
+        // a slot of THIS cell; the bare name only from a test cell or no cell — from a cell, a slot of
+        // ANOTHER cell of the same name made `xs.push(x)` on a local of that name do nothing, silently
+        let bare = (cell_name.is_empty() || self.is_test_cell(cell_name)) && self.storage.contains_key(name);
+        if !bare && !self.storage.contains_key(&format!("{}.{}", cell_name, name)) {
             return None;
         }
         let declared = |cell: &CellDef| cell.sections.iter().find_map(|s| match s.node {

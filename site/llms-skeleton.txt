@@ -196,6 +196,9 @@ soma fill     app.cell Orders.place [--json] # write that ONE body (given on std
                                         #   no skeleton, no other handler, no law; a body that does not parse writes nothing
 soma verify   app.cell --summary        # only the ✗ and ⚠ lines, the count of ✓, the holes, the verdict
 soma verify   app.cell --properties     # only the properties soma.toml declares, one line each (✓ / ✗), and the verdict
+soma skeleton app.cell Orders.place --cascade [--depth N]   # what a call of it can set off: the calls, the events and who hears
+                                        #   them, theirs; each node's module and refusals, a call under try or in a loop, an event
+                                        #   emitted before the last effect; the refusals that can reach the caller (`soma docs roles`)
 soma skeleton app.cell Orders.place --full   # the brief with every callee's frame and whole comment, every type to the end
                                         #   (by default: of a callee its signature, its first sentence, its contract and the
                                         #   rules it refuses under; the callees' types one level deep)

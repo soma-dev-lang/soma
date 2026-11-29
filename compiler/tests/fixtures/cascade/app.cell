@@ -1,0 +1,76 @@
+skeleton Accounts of Account {
+    memory { ice: Map<String, Bool> [persistent] }
+    maps frozen(a) = ice.get(a) == true
+    face {
+        // Whether the account is frozen.
+        signal is_frozen(a: String) -> Bool
+            reads ice
+        // Closes the account.
+        signal close(a: String) -> Bool
+            writes ice
+            realizes Closing(a)
+    }
+}
+skeleton Invoices of Invoice {
+    memory { done: Map<String, Bool> [persistent]  lines: Map<String, Int> [persistent] }
+    face {
+        // Validates the invoice, then says so.
+        signal validate(f: String) -> Bool
+            writes done
+            calls adjust
+            emits invoice_changed
+            realizes "I-1"
+        // Adjusts one line.
+        signal adjust(f: String) -> Bool
+            writes lines
+            emits invoice_changed
+            realizes Adjustment
+    }
+}
+skeleton Late of Late {
+    memory { seen: Map<String, Bool> [persistent] }
+    face {
+        // Hears that an invoice changed, and judges the account.
+        signal invoice_changed(f: String) -> Bool
+            writes seen
+            calls judge
+            silent "a mark"
+        // Judges the account of an invoice.
+        signal judge(f: String) -> Bool
+            writes seen
+            calls Accounts.close
+            realizes Overdue
+    }
+}
+flesh Accounts {
+    on is_frozen(a) { return ice.get(a) ?? false }
+    on close(a) { ice.set(a, true)
+        return true }
+}
+flesh Invoices {
+    on validate(f) {
+        require done.get(f) == () else Twice "validated once" under "I-1"
+        emit invoice_changed(f)
+        for i in range(0, 3) { adjust(f) }
+        done.set(f, true)
+        return true
+    }
+    on adjust(f) {
+        require lines.get(f) != () else NoLine "no line" under "I-2"
+        lines.set(f, 1)
+        emit invoice_changed(f)
+        return true
+    }
+}
+flesh Late {
+    on invoice_changed(f) {
+        let r = try { judge(f) }
+        seen.set(f, true)
+        return true
+    }
+    on judge(f) {
+        require f != "" else NoState "no named state" under "L-1"
+        Accounts.close(f)
+        return true
+    }
+}

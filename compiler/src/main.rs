@@ -303,6 +303,14 @@ enum Commands {
         /// With `Cell.signal`: the brief with every callee's frame and whole comment and every type unrolled to the end (by default: callees by their first sentence, types one level deep)
         #[arg(long)]
         full: bool,
+        /// With `Cell.signal`: what a call of it can set off (RFC 0010) — the signals it calls, the events it emits and
+        /// who hears them, theirs in turn; at each one its module, the refusals it can raise, whether its caller catches
+        /// them, calls it in a loop, or emits before its last effect
+        #[arg(long)]
+        cascade: bool,
+        /// With `--cascade`: how many levels (default: to the end)
+        #[arg(long, value_name = "N")]
+        depth: Option<usize>,
         /// The frontier of each module, or of one law (old name: `soma module <Law> --frontier`): its signals other modules call, with their contract, and its events other modules hear
         #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "LAW")]
         frontier: Option<String>,
@@ -889,9 +897,10 @@ fn main_inner() {
                 std::process::exit(1);
             }
         }
-        Commands::Skeleton { file, signal, json, index, split, freeze, amend, full, law, frontier } => {
+        Commands::Skeleton { file, signal, json, index, split, freeze, amend, full, law, frontier, cascade, depth } => {
             commands::skeleton::BRIEF_FULL.with(|f| f.set(full));
-            if let Some(only) = frontier.as_deref() { commands::modules::cmd_frontier(&file, only, json) }
+            if cascade { commands::modules::cmd_cascade(&file, signal.as_deref().unwrap_or(""), depth, json) }
+            else if let Some(only) = frontier.as_deref() { commands::modules::cmd_frontier(&file, only, json) }
             else if freeze || amend { commands::skeleton::cmd_freeze(&file, amend, law.as_deref()) }
             else if let Some(l) = law.as_deref().filter(|_| index || signal.is_none()) { commands::scope::cmd_index(&file, l, json) }
             else if index { commands::skeleton::cmd_index(&file) }

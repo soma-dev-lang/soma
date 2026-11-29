@@ -144,8 +144,10 @@ On the last line of `soma check`, zeros included:
   back while a call is still running. An invariant of one of them is not
   established at the moment another reads it.
 - **fallible listener** — a signal that hears another module's event and
-  is, or reaches, a signal the law or a contract guards. When the guard
-  refuses, the listener fails and its emitter fails with it.
+  can refuse — a guard, a contract, a `require` of a body on its way —
+  with no `try` that stops it. When it refuses, the listener fails and its
+  emitter fails with it. The warning names the path and the rule; `soma
+  skeleton app.cell Cell.signal --cascade` draws the whole of it.
 - **copy between modules** — a `held` slot whose source is in another
   module, or a slot written by a signal that calls and emits nothing and
   that a module below calls. Nothing proves it equal to its original; a

@@ -605,9 +605,9 @@ fn resolve_pkg_path(base_dir: &Path, pkg_name: &str) -> PathBuf {
             return c.clone();
         }
     }
-    // `use helper` with helper.cell beside the program: a local file
-    let sibling = base_dir.join(format!("{}.cell", pkg_name));
-    if sibling.exists() { return sibling; }
+    // `use helper` with helper.cell beside the program — or in the folders
+    // above, up to the project's soma.toml: a test in tests/ uses the program
+    if let Some(found) = import_roots(base_dir).iter().map(|root| root.join(format!("{}.cell", pkg_name))).find(|p| p.exists()) { return found; }
     eprintln!("error: `use {}` — no file {}.cell beside the program, no lib/{}.cell (`use lib::{}`), and no installed package '{}' (`soma install`)",
         pkg_name, pkg_name, pkg_name, pkg_name, pkg_name);
     fatal_exit();

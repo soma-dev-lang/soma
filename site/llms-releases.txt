@@ -3,6 +3,16 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 5.2.0: the tools of the architect (RFC 0010), with no new command.
+`soma skeleton app.cell Cell.signal --cascade` draws what a call can set off —
+the calls, the events and who hears them, theirs in turn — with each node's
+module and refusals, a call under `try` or in a loop, an event emitted before
+the last effect, and the refusals that can reach the caller. A fallible
+listener is now exact, and the warning of `check` names the path and the rule.
+The cascade appears in `module --frontier`, `module --graph` and `review`. The
+result of a `try` says which rule refused: `r.rule`. To hand work to agents of
+a role: `next --for <role> --wave`, then each agent runs `next --claim <name>`.
+
 Soma 5.1.1: what a reading of the whole site against 5.1.0 found. In a role
 `soma describe --builtins` is `docs builtins` again (it was refused); the
 role that writes bodies is never handed what the skeleton does not state;
