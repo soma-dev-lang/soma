@@ -241,7 +241,7 @@ fn law_states(c: &law::Cond, out: &mut Vec<String>) {
         law::Cond::Not(a) => law_states(a, out),
         law::Cond::And(a, b) | law::Cond::Or(a, b) => { law_states(a, out); law_states(b, out); }
         law::Cond::Holds(s, _) => push(s),
-        law::Cond::Cmp(l, _, r) => { for o in [l, r] { if let law::Operand::State(s, _) = o { push(s); } } }
+        law::Cond::Cmp(l, _, r) => { for o in l.leaves().into_iter().chain(r.leaves()) { if let law::Operand::State(s, _) = o { push(s); } } }
     }
 }
 

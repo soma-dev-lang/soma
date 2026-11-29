@@ -52,16 +52,17 @@ const HARNESS: [&str; 5] = ["hook", "fmt", "mcp", "lsp", "help"];
 /// The gestures of the owner: (command, option — "" for the whole command).
 const OWNER: [(&str, &str); 6] = [("law", "--lock"), ("skeleton", "--freeze"), ("skeleton", "--amend"), ("fingerprint", ""), ("verify", "--attest"), ("verify", "--check-attestation")];
 /// A name of before, and the agent command it is folded under.
-const FOLDED: [(&str, &str, &str); 11] = [
+const FOLDED: [(&str, &str, &str); 12] = [
+    ("prove", "verify", "soma verify --rules [\"ID\"]"),
     ("holes", "next", "soma next --list"), ("lint", "check", "soma check --warnings"), ("fix", "check", "soma check --fix"),
     ("describe", "skeleton", "soma skeleton --json"), ("refs", "skeleton", "soma skeleton Cell.signal --refs"),
     ("explain", "docs", "soma docs <CODE>"), ("example", "docs", "soma docs --example <words>"), ("props", "docs", "soma docs properties"),
     ("monitor", "refute", "soma refute --monitor \"ID\""), ("attack", "refute", "soma refute --search \"ID\""), ("fingerprint", "fingerprint", ""),
 ];
 /// The commands that take the program as their first argument.
-const WITH_FILE: [&str; 18] = ["check", "lint", "fix", "verify", "test", "next", "holes", "law", "skeleton", "module", "fill", "refs", "describe", "monitor", "attack", "refute", "review", "fingerprint"];
+const WITH_FILE: [&str; 19] = ["prove", "check", "lint", "fix", "verify", "test", "next", "holes", "law", "skeleton", "module", "fill", "refs", "describe", "monitor", "attack", "refute", "review", "fingerprint"];
 /// Options followed by a value.
-const VALUED: [&str; 24] = ["--for", "--claim", "--law", "--module", "--cell", "--affected", "--code", "--target", "--depth", "--trace", "--expect", "--out", "--verdict", "--because", "--piece", "--signal", "--quote", "--case", "--body-file", "--attest", "--check-attestation", "--only", "--stdlib", "--edition"];
+const VALUED: [&str; 25] = ["--emit", "--for", "--claim", "--law", "--module", "--cell", "--affected", "--code", "--target", "--depth", "--trace", "--expect", "--out", "--verdict", "--because", "--piece", "--signal", "--quote", "--case", "--body-file", "--attest", "--check-attestation", "--only", "--stdlib", "--edition"];
 
 pub struct Ctx {
     pub role: Option<String>,
@@ -317,6 +318,8 @@ pub fn enter(mut args: Vec<String>) -> Vec<String> {
         "module" if has(&opts, "--graph") => [vec![s("law"), f.clone(), s("--graph")], without(&opts, "--graph", false)].concat(),
         "module" if has(&opts, "--frontier") => [vec![s("skeleton"), f.clone(), s("--frontier")], pos.clone(), without(&opts, "--frontier", false)].concat(),
         "module" if pos.is_empty() => [vec![s("law"), if f.is_empty() || f.ends_with(".cell") { root_dir() } else { f.clone() }, s("--modules")], opts.clone()].concat(),
+        // RFC 0012: what the law says always holds, proven by Dafny
+        "verify" if has(&opts, "--rules") => [vec![s("prove"), f.clone()], pos.clone(), without(&opts, "--rules", false)].concat(),
         "refute" if has(&opts, "--monitor") => [vec![s("monitor"), f.clone()], pos.clone(), without(&opts, "--monitor", false)].concat(),
         "refute" if has(&opts, "--search") => [vec![s("attack"), f.clone()], pos.clone(), without(&opts, "--search", false)].concat(),
         "docs" if pos.first().is_some_and(|p| is_code(p)) => vec![s("explain"), pos[0].clone()],

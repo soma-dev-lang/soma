@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.3.0 — 2026-11-29
+
+From the field base — a billing system reduced to its core, whose 56 bodies six agents filled at once on a frozen skeleton — and from five researches on what a rule needs to be judged by something else than a reviewer. One addition to the language (a sum in the law, RFC 0011), one prototype (`soma prove`, RFC 0012), and the defects the agents met.
+
+- **`soma fill` lost bodies when several agents filled at once** (a defect, grave: a body announced `✓` was gone): each fill read the flesh, and the last write erased the others. One fill at a time per project now, from the reading to the last write. Reproduced with twelve fills at once.
+- **`soma next` said `complete — no failing test` with a red test in `tests/`** (a defect): it ran the tests of the entry only. The files of tests beside the program are run too, with or without `under`.
+- **A formal reading of the law holds a sum** ([RFC 0011](docs/rfcs/0011-a-sum-in-the-law.md)): `+` and `-` between Int states, Int parameters and numbers, on either side of a comparison — `requires RefundOf(o, n): refunded(o) + n <= captured(o)`, `always a: taken(a) + granted(a) == applied(a) + available(a)`. The guard is derived, the invariant has its monitor, `soma attack` searches it. A product stays outside (E0132): a state carries it.
+- **`soma prove` — a prototype** ([RFC 0012](docs/rfcs/0012-proven-by-dafny.md), asked in a role as `soma verify --rules`): what the law says always holds, proven for every sequence of calls. Soma derives the statement from the locked law and the skeleton (one obligation per signal that writes and per `always`); Dafny judges; an agent adds hints in `proofs/`, never the statement. What is not translated is named and not counted. It proves the demonstration project with no hint; it does not yet read journals of facts (`List`, `filter`, `sum`).
+- **A test reads a state of the law by its name**: `assert captured("o1") == 500` in a `cell test` — read where the skeleton says it lives (`maps`), as the derived guards read it. The agents were recomputing the state by hand in a query.
+- **A guard that lets an unknown entity through is a question for the owner** (`soma law --questions`, `default-read:<rule>`): a guard that compares an Int state of an entity with a value the caller gives, when no rule on the same act asks anything else of the entity — an entity never seen reads 0. Found by execution on the field project.
+- **`soma check` counts the slots that copy what a listener hears**: a slot written only by listeners of another cell's events (and by what only they call) is a copy of what the emitter knows, kept in step by hand — the kind of state three attacks of the field project found, one reviewer at a time. The last line of `check` counts them; `--json` names each with its listeners and emitters. (A second sign, "a slot many signals write", was tried and dropped: it named every log of facts.)
+- **`soma verify` says when a property of soma.toml names states of two machines**: no machine judges it, and it printed `✓` on the one that had the first state. It is now a `·` on each, and a warning that names the form that explores the product.
+- **The cascade counted a branch marked `under "ID"` as a refusal** (a defect of 5.2.0): the statement that marks where a rule is handled never refuses, and it inflated the refusals that can reach the caller — and so the count of fallible listeners. A refusal `require … else Tag "detail"` is now shown by its tag, without its detail.
+- **A file of tests that does not name the program is told so**: `undefined variable 'Shop'` now says `use app`.
+
+Validation: 1,310 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,048 `.cell` files of the repository give the same verdict as with 5.2.0. The proofs of `soma prove` were run with Dafny 4.11 on one machine; the CI does not install Dafny, and its tests of a judged proof are skipped there.
+
 ## 5.2.0 — 2026-11-29
 
 The tools of the architect, asked by the field project after three attacks on its skeleton found most new defects in a path that crosses several modules. No command is added: the role `squelette` keeps its seven. Validation: 1,294 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,048 `.cell` files of the repository give the same verdict as with 5.1.1.

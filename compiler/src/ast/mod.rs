@@ -162,6 +162,8 @@ pub enum GuardOperand {
     /// defines it, with `param` bound to `arg`
     /// `name`: the state of the law, as the law names it
     State { name: String, cell: String, param: String, expr: Spanned<Expr>, arg: Box<GuardOperand> },
+    /// RFC 0011: a sum of the above — `(true, x)` is subtracted
+    Sum(Vec<(bool, GuardOperand)>),
 }
 
 /// `maps state(param) = expression` (RFC 0003): the correspondence from the

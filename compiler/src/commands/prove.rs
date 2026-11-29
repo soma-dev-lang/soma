@@ -1,0 +1,610 @@
+//! RFC 0012 — `soma prove`: what the law says always holds, proven for
+//! every sequence of calls, by Dafny.
+//!
+//! The division of the work is the point. The STATEMENT is not the agent's:
+//! Soma derives it from the locked law and the skeleton — one obligation
+//! per signal that writes and per rule with an `always`: "called where its
+//! guards hold, on a state where the rule holds, the signal leaves a state
+//! where it holds". The PROOF is Dafny's, with the hints an agent adds in
+//! `proofs/`. A signal this translation does not read is named with the
+//! reason, never passed over: it is not proven.
+
+use super::*;
+use crate::ast::{self, CmpOp, Expr, GuardCond, GuardOperand, Literal, Section, Statement, TypeExpr};
+use crate::checker::law;
+use std::collections::{BTreeMap, BTreeSet};
+
+type R<T> = Result<T, String>;
+
+struct Slot { field: String, key: String, value: String }
+
+struct World<'a> {
+    program: &'a ast::Program,
+    /// cell -> slot -> its Dafny field
+    slots: BTreeMap<String, BTreeMap<String, Slot>>,
+    /// cell -> (status field, initial state, edges)
+    machines: BTreeMap<String, (String, String, Vec<(String, String)>)>,
+    /// `Cell.signal` of the signals that only read: a Dafny function
+    queries: BTreeSet<String>,
+    /// record types: name -> fields
+    records: BTreeMap<String, Vec<(String, String)>>,
+    /// the fields the expression being written reads
+    touched: std::cell::RefCell<BTreeSet<String>>,
+    /// Dafny function -> the fields it takes, in order. A function takes
+    /// what it reads as arguments instead of reading the heap: a signal
+    /// that leaves a field alone then leaves alone, syntactically, every
+    /// state that reads only that field — no frame to prove.
+    takes: BTreeMap<String, Vec<String>>,
+    /// field -> its Dafny type
+    field_ty: BTreeMap<String, String>,
+}
+
+fn ident(s: &str) -> String {
+    let t: String = s.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    // a name Dafny keeps for itself
+    if ["var", "method", "function", "class", "this", "old", "result", "in", "map", "set", "seq", "string", "int", "bool", "module", "type", "returns", "ensures", "requires", "reads", "modifies", "assert", "then", "match", "case", "new", "print", "label", "ghost", "lemma", "predicate", "datatype", "forall", "exists", "null", "true", "false", "array", "char", "real", "nat", "object", "iterator", "yield", "trait", "import", "export", "const", "static", "opaque", "break", "continue", "while", "for", "to", "by", "calc", "reveal", "expect", "assume", "modify", "decreases", "invariant", "fresh", "allocated", "unchanged", "least", "greatest", "twostate", "nameonly", "newtype", "refines", "provides", "reveals", "extends", "witness", "inductive", "copredicate", "colemma", "codatatype", "multiset", "imap", "iset", "ORDINAL", "abstract", "at", "begin", "end", "else", "if", "is", "as", "return", "function_", "include", "tuple"].contains(&t.as_str()) {
+        format!("{}_", t)
+    } else { t }
+}
+
+fn dafny_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+}
+
+impl World<'_> {
+    fn ty(&self, t: &TypeExpr) -> R<String> {
+        match t {
+            TypeExpr::Simple(n) => match n.as_str() {
+                "Int" => Ok("int".to_string()),
+                "String" => Ok("string".to_string()),
+                "Bool" => Ok("bool".to_string()),
+                n if self.records.contains_key(n) => Ok(ident(n)),
+                n => {
+                    // a nominal type the loader did not erase
+                    let base = self.program.cells.iter().find(|c| c.node.name == n).and_then(|c| c.node.nominal.clone());
+                    match base.as_deref() {
+                        Some("Int") => Ok("int".to_string()),
+                        Some("String") => Ok("string".to_string()),
+                        _ => Err(format!("the type `{}`", n)),
+                    }
+                }
+            },
+            TypeExpr::Generic { name, args } if name == "Map" && args.len() == 2 => Ok(format!("map<{}, {}>", self.ty(&args[0].node)?, self.ty(&args[1].node)?)),
+            other => Err(format!("the type `{}`", super::describe::format_type(other))),
+        }
+    }
+
+    /// `slot.get(k)` of this cell, as (field, key): the two halves of a lookup.
+    fn lookup(&self, e: &Expr, cell: &str) -> R<Option<(String, String)>> {
+        let Expr::MethodCall { target, method, args } = e else { return Ok(None) };
+        let Expr::Ident(slot) = &target.node else { return Ok(None) };
+        if method != "get" || args.len() != 1 { return Ok(None); }
+        let Some(s) = self.slots.get(cell).and_then(|m| m.get(slot)) else { return Ok(None) };
+        self.touched.borrow_mut().insert(s.field.clone());
+        Ok(Some((s.field.clone(), self.expr(&args[0].node, cell)?)))
+    }
+
+    fn status(&self, cell: &str, key: &str) -> R<String> {
+        let (field, initial, _) = self.machines.get(cell).ok_or_else(|| format!("`get_status` in `{}`, which has no state machine", cell))?;
+        self.touched.borrow_mut().insert(field.clone());
+        Ok(format!("(if {k} in {f} then {f}[{k}] else {i})", k = key, f = field, i = dafny_string(initial)))
+    }
+
+    fn call(&self, cell: &str, name: &str, args: &[ast::Spanned<Expr>], from: &str) -> R<String> {
+        let who = format!("{}.{}", cell, name);
+        if !self.queries.contains(&who) { return Err(format!("a call of `{}`, which is not a signal that only reads", who)); }
+        let f = format!("q_{}_{}", ident(cell), ident(name));
+        Ok(self.apply(&f, args.iter().map(|x| self.expr(&x.node, from)).collect::<R<Vec<_>>>()?))
+    }
+
+    /// A call of a function of the model: the fields it takes, then its arguments.
+    fn apply(&self, f: &str, args: Vec<String>) -> String {
+        let fields = self.takes.get(f).cloned().unwrap_or_default();
+        for x in &fields { self.touched.borrow_mut().insert(x.clone()); }
+        format!("{}({})", f, fields.into_iter().chain(args).collect::<Vec<_>>().join(", "))
+    }
+
+    /// The fields as parameters of a function: `Shop_taken: map<string, int>, `
+    fn params_of(&self, fields: &[String]) -> Vec<String> {
+        fields.iter().map(|f| format!("{}: {}", f, self.field_ty[f])).collect()
+    }
+
+    fn expr(&self, e: &Expr, cell: &str) -> R<String> {
+        Ok(match e {
+            Expr::Literal(Literal::Int(n)) => if *n < 0 { format!("({})", n) } else { n.to_string() },
+            Expr::Literal(Literal::Bool(b)) => b.to_string(),
+            Expr::Literal(Literal::String(s)) => dafny_string(s),
+            Expr::Literal(other) => return Err(format!("the literal `{:?}`", other)),
+            Expr::Ident(n) => {
+                if self.slots.get(cell).is_some_and(|m| m.contains_key(n)) { return Err(format!("the slot `{}` read whole", n)); }
+                ident(n)
+            }
+            Expr::FnCall { name, args } if name == "_coalesce" && args.len() == 2 => {
+                let Some((f, k)) = self.lookup(&args[0].node, cell)? else { return Err("`??` on something else than `slot.get(key)`".to_string()) };
+                format!("(if {k} in {f} then {f}[{k}] else {d})", k = k, f = f, d = self.expr(&args[1].node, cell)?)
+            }
+            Expr::FnCall { name, args } if name == "get_status" && args.len() == 1 => self.status(cell, &self.expr(&args[0].node, cell)?)?,
+            Expr::FnCall { name, args } => self.call(cell, name, args, cell)?,
+            Expr::MethodCall { target, method, args } => {
+                if let Expr::Ident(other) = &target.node {
+                    if self.program.cells.iter().any(|c| &c.node.name == other) { return self.call(other, method, args, cell); }
+                }
+                if self.lookup(e, cell)?.is_some() { return Err("`slot.get(key)` with no `?? default`: what a missing key gives is not said".to_string()); }
+                return Err(format!("the method `.{}()`", method));
+            }
+            Expr::CmpOp { left, op, right } => {
+                // `slot.get(k) == ()`: the key is absent
+                for (a, b) in [(left, right), (right, left)] {
+                    if matches!(b.node, Expr::Literal(Literal::Unit)) {
+                        if let Some((f, k)) = self.lookup(&a.node, cell)? {
+                            return match op { CmpOp::Eq => Ok(format!("({} !in {})", k, f)), CmpOp::Ne => Ok(format!("({} in {})", k, f)), _ => Err("an order on `()`".to_string()) };
+                        }
+                    }
+                }
+                let o = match op { CmpOp::Lt => "<", CmpOp::Gt => ">", CmpOp::Le => "<=", CmpOp::Ge => ">=", CmpOp::Eq => "==", CmpOp::Ne => "!=" };
+                format!("({} {} {})", self.expr(&left.node, cell)?, o, self.expr(&right.node, cell)?)
+            }
+            Expr::BinaryOp { left, op, right } => {
+                let o = match op {
+                    ast::BinOp::Add => "+", ast::BinOp::Sub => "-", ast::BinOp::Mul => "*", ast::BinOp::And => "&&", ast::BinOp::Or => "||",
+                    ast::BinOp::Div | ast::BinOp::Mod => return Err("a division (what it gives on zero and on negatives is not modelled)".to_string()),
+                };
+                format!("({} {} {})", self.expr(&left.node, cell)?, o, self.expr(&right.node, cell)?)
+            }
+            Expr::Not(a) => format!("!({})", self.expr(&a.node, cell)?),
+            Expr::Record { type_name, fields } => {
+                if !self.records.contains_key(type_name) { return Err(format!("the record `{}`", type_name)); }
+                let f = fields.iter().map(|(n, v)| Ok(format!("{} := {}", ident(n), self.expr(&v.node, cell)?))).collect::<R<Vec<_>>>()?;
+                format!("{}.{}({})", ident(type_name), ident(type_name), f.join(", "))
+            }
+            Expr::FieldAccess { target, field } => format!("({}).{}", self.expr(&target.node, cell)?, ident(field)),
+            Expr::IfExpr { condition, then_body, then_result, else_body, else_result } if then_body.is_empty() && else_body.is_empty() =>
+                format!("(if {} then {} else {})", self.expr(&condition.node, cell)?, self.expr(&then_result.node, cell)?, self.expr(&else_result.node, cell)?),
+            other => {
+                let d = format!("{:?}", other);
+                return Err(format!("the expression `{}…`", d.chars().take(40).collect::<String>()));
+            }
+        })
+    }
+
+    fn constraint(&self, c: &ast::Constraint, cell: &str) -> R<String> {
+        Ok(match c {
+            ast::Constraint::Comparison { left, op, right } => self.expr(&Expr::CmpOp { left: Box::new(left.clone()), op: op.clone(), right: Box::new(right.clone()) }, cell)?,
+            ast::Constraint::And(a, b) => format!("({} && {})", self.constraint(&a.node, cell)?, self.constraint(&b.node, cell)?),
+            ast::Constraint::Or(a, b) => format!("({} || {})", self.constraint(&a.node, cell)?, self.constraint(&b.node, cell)?),
+            ast::Constraint::Not(a) => format!("!({})", self.constraint(&a.node, cell)?),
+            ast::Constraint::Predicate { name, .. } => return Err(format!("the predicate `{}`", name)),
+            #[allow(unreachable_patterns)]
+            _ => return Err("a constraint of this form".to_string()),
+        })
+    }
+
+    fn guard(&self, c: &GuardCond) -> R<String> {
+        let operand = |o: &GuardOperand| -> R<String> { self.operand(o) };
+        Ok(match c {
+            GuardCond::Not(a) => format!("!({})", self.guard(a)?),
+            GuardCond::And(a, b) => format!("({} && {})", self.guard(a)?, self.guard(b)?),
+            GuardCond::Or(a, b) => format!("({} || {})", self.guard(a)?, self.guard(b)?),
+            GuardCond::Holds(o) => operand(o)?,
+            GuardCond::Cmp(l, op, r) => format!("({} {} {})", operand(l)?, op, operand(r)?),
+        })
+    }
+
+    fn operand(&self, o: &GuardOperand) -> R<String> {
+        Ok(match o {
+            GuardOperand::Param(p) => ident(p),
+            GuardOperand::Int(n) => if *n < 0 { format!("({})", n) } else { n.to_string() },
+            GuardOperand::Str(s) => dafny_string(s),
+            GuardOperand::Sum(ts) => format!("({})", ts.iter().enumerate().map(|(i, (minus, t))| Ok(format!("{}{}", if i == 0 { if *minus { "-" } else { "" } } else if *minus { " - " } else { " + " }, self.operand(t)?))).collect::<R<Vec<_>>>()?.concat()),
+            GuardOperand::State { name, arg, .. } => {
+                if name.contains(' ') { return Err(format!("the state `{}`, read through a slot", name)); }
+                let f = format!("st_{}", ident(name));
+                if !self.takes.contains_key(&f) { return Err(format!("its guard reads the state `{}`, which could not be written", name)); }
+                self.apply(&f, vec![self.operand(arg)?])
+            }
+        })
+    }
+
+    /// The statements of a body. `back` is what a refusal does: the state
+    /// goes back to what it was, and the signal returns.
+    fn body(&self, stmts: &[ast::Spanned<Statement>], cell: &str, back: &str, has_result: bool, pad: &str, out: &mut String) -> R<()> {
+        for s in stmts {
+            match &s.node {
+                Statement::Let { name, value } => out.push_str(&format!("{}var {} := {};\n", pad, ident(name), self.expr(&value.node, cell)?)),
+                Statement::Assign { name, value } => out.push_str(&format!("{}{} := {};\n", pad, ident(name), self.expr(&value.node, cell)?)),
+                Statement::Return { value } => {
+                    if has_result && !matches!(value.node, Expr::Literal(Literal::Unit)) { out.push_str(&format!("{}result := {};\n", pad, self.expr(&value.node, cell)?)); }
+                    out.push_str(&format!("{}return;\n", pad));
+                }
+                Statement::If { condition, then_body, else_body } => {
+                    out.push_str(&format!("{}if {} {{\n", pad, self.expr(&condition.node, cell)?));
+                    self.body(then_body, cell, back, has_result, &format!("{}  ", pad), out)?;
+                    if else_body.is_empty() { out.push_str(&format!("{}}}\n", pad)); } else {
+                        out.push_str(&format!("{}}} else {{\n", pad));
+                        self.body(else_body, cell, back, has_result, &format!("{}  ", pad), out)?;
+                        out.push_str(&format!("{}}}\n", pad));
+                    }
+                }
+                // `under "ID"`: the mark of the branch that handles a rule
+                Statement::Require { else_signal, .. } if else_signal == law::LAW_HANDLED => {}
+                Statement::Require { constraint, .. } => out.push_str(&format!("{}if !({}) {{ {} return; }}  // a refusal: nothing is written\n", pad, self.constraint(&constraint.node, cell)?, back)),
+                Statement::MethodCall { target, method, args } => {
+                    let Some(slot) = self.slots.get(cell).and_then(|m| m.get(target)) else { return Err(format!("`{}.{}()`, where `{}` is not a slot of `{}`", target, method, target, cell)) };
+                    match (method.as_str(), args.len()) {
+                        ("set", 2) => out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, self.expr(&args[0].node, cell)?, self.expr(&args[1].node, cell)?, f = slot.field)),
+                        ("delete" | "remove", 1) => out.push_str(&format!("{}{f} := {f} - {{{}}};\n", pad, self.expr(&args[0].node, cell)?, f = slot.field)),
+                        _ => return Err(format!("`{}.{}()` on a slot", target, method)),
+                    }
+                }
+                Statement::ExprStmt { expr } => match &expr.node {
+                    Expr::MethodCall { target, method, args } if matches!(&target.node, Expr::Ident(t) if self.slots.get(cell).is_some_and(|m| m.contains_key(t))) => {
+                        let Expr::Ident(t) = &target.node else { unreachable!() };
+                        let slot = &self.slots[cell][t];
+                        match (method.as_str(), args.len()) {
+                            ("set", 2) => out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, self.expr(&args[0].node, cell)?, self.expr(&args[1].node, cell)?, f = slot.field)),
+                            ("delete" | "remove", 1) => out.push_str(&format!("{}{f} := {f} - {{{}}};\n", pad, self.expr(&args[0].node, cell)?, f = slot.field)),
+                            _ => return Err(format!("`{}.{}()` on a slot", t, method)),
+                        }
+                    }
+                    Expr::FnCall { name, args } if name == "transition" && (args.len() == 2 || args.len() == 3) => {
+                        let (field, _, edges) = self.machines.get(cell).ok_or_else(|| format!("`transition` in `{}`, which has no state machine", cell))?;
+                        let key = self.expr(&args[0].node, cell)?;
+                        let lit = |e: &Expr| -> R<String> { match e { Expr::Literal(Literal::String(s)) => Ok(s.clone()), Expr::Ident(s) => Ok(s.clone()), _ => Err("a `transition` whose state is computed".to_string()) } };
+                        let to = lit(&args[args.len() - 1].node)?;
+                        let froms: Vec<String> = if args.len() == 3 { vec![lit(&args[1].node)?] } else { edges.iter().filter(|(_, t)| t == &to).map(|(f, _)| f.clone()).collect() };
+                        if froms.iter().any(|f| f == "*") { return Err("a `transition` along a wildcard edge".to_string()); }
+                        if !froms.iter().all(|f| edges.iter().any(|(a, b)| a == f && b == &to)) || froms.is_empty() { return Err(format!("a `transition` to `{}` along no edge of the machine", to)); }
+                        let now = self.status(cell, &key)?;
+                        out.push_str(&format!("{}if !({}) {{ {} return; }}  // the machine refuses the move\n", pad, froms.iter().map(|f| format!("{} == {}", now, dafny_string(f))).collect::<Vec<_>>().join(" || "), back));
+                        out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, key, dafny_string(&to), f = field));
+                    }
+                    other => { let d = format!("{:?}", other); return Err(format!("the statement `{}…`", d.chars().take(40).collect::<String>())); }
+                },
+                Statement::Emit { signal_name, .. } => return Err(format!("it emits `{}` (what the listeners do is not modelled)", signal_name)),
+                Statement::For { .. } | Statement::While { .. } => return Err("a loop (it needs an invariant, which nothing states yet)".to_string()),
+                other => { let d = format!("{:?}", other); return Err(format!("the statement `{}…`", d.chars().take(40).collect::<String>())); }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn writes(stmts: &[ast::Spanned<Statement>]) -> bool {
+    stmts.iter().any(|s| match &s.node {
+        Statement::MethodCall { method, .. } => matches!(method.as_str(), "set" | "delete" | "remove" | "push" | "clear"),
+        Statement::ExprStmt { expr } if matches!(&expr.node, Expr::MethodCall { method, .. } if matches!(method.as_str(), "set" | "delete" | "remove" | "push" | "clear")) => true,
+        Statement::If { then_body, else_body, .. } => writes(then_body) || writes(else_body),
+        Statement::For { body, .. } | Statement::While { body, .. } => writes(body),
+        Statement::Emit { .. } | Statement::Require { .. } => true,
+        Statement::ExprStmt { expr } => matches!(&expr.node, Expr::FnCall { name, .. } if name == "transition"),
+        _ => false,
+    })
+}
+
+pub struct Obligation { pub signal: String, pub rule: String, pub line: usize }
+
+pub struct Model {
+    pub text: String,
+    pub obligations: Vec<Obligation>,
+    /// (`Cell.signal`, why it was not translated)
+    pub left_out: Vec<(String, String)>,
+    /// (rule, why its statement could not be written)
+    pub rules_left_out: Vec<(String, String)>,
+}
+
+/// The Dafny model of the program and of what its law says always holds.
+pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>) -> Model {
+    let mut w = World { program, slots: BTreeMap::new(), machines: BTreeMap::new(), queries: BTreeSet::new(), records: BTreeMap::new(),
+        touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new() };
+    let cells: Vec<&ast::CellDef> = program.cells.iter().map(|c| &c.node).filter(|c| c.kind != ast::CellKind::Test).collect();
+    let mut left_out: Vec<(String, String)> = Vec::new();
+    // record types: one variant, simple fields
+    for c in &cells {
+        for s in &c.sections {
+            let Section::Variants(v) = &s.node else { continue };
+            if v.variants.len() != 1 || v.variants[0].node.name != c.name { continue; }
+            let ast::VariantFields::Struct(declared) = &v.variants[0].node.fields else { continue };
+            let fields: Option<Vec<(String, String)>> = declared.iter().map(|(name, ty)| match &ty.node {
+                TypeExpr::Simple(n) if n == "Int" => Some((name.clone(), "int".to_string())),
+                TypeExpr::Simple(n) if n == "String" => Some((name.clone(), "string".to_string())),
+                TypeExpr::Simple(n) if n == "Bool" => Some((name.clone(), "bool".to_string())),
+                // a nominal type over Int or String
+                TypeExpr::Simple(n) => match program.cells.iter().find(|c| &c.node.name == n).and_then(|c| c.node.nominal.clone()).as_deref() {
+                    Some("Int") => Some((name.clone(), "int".to_string())),
+                    Some("String") => Some((name.clone(), "string".to_string())),
+                    _ => None,
+                },
+                _ => None,
+            }).collect();
+            if let Some(f) = fields { w.records.insert(c.name.clone(), f); }
+        }
+    }
+    let mut fields = String::new();
+    let mut all_fields: Vec<String> = Vec::new();
+    let mut untyped: BTreeMap<String, String> = BTreeMap::new();
+    for c in &cells {
+        for s in &c.sections {
+            match &s.node {
+                Section::Memory(mem) => for slot in &mem.slots {
+                    let field = format!("{}_{}", ident(&c.name), ident(&slot.node.name));
+                    match &slot.node.ty.node {
+                        TypeExpr::Generic { name, args } if name == "Map" && args.len() == 2 => match (w.ty(&args[0].node), w.ty(&args[1].node)) {
+                            (Ok(k), Ok(v)) => {
+                                fields.push_str(&format!("  var {}: map<{}, {}>\n", field, k, v));
+                                w.field_ty.insert(field.clone(), format!("map<{}, {}>", k, v));
+                                all_fields.push(field.clone());
+                                w.slots.entry(c.name.clone()).or_default().insert(slot.node.name.clone(), Slot { field, key: k, value: v });
+                            }
+                            (Err(e), _) | (_, Err(e)) => { untyped.insert(format!("{}.{}", c.name, slot.node.name), e); }
+                        },
+                        other => { untyped.insert(format!("{}.{}", c.name, slot.node.name), format!("the type `{}` of a slot", super::describe::format_type(other))); }
+                    }
+                },
+                Section::State(sm) => {
+                    let field = format!("{}__status", ident(&c.name));
+                    fields.push_str(&format!("  var {}: map<string, string>\n", field));
+                    w.field_ty.insert(field.clone(), "map<string, string>".to_string());
+                    all_fields.push(field.clone());
+                    w.machines.insert(c.name.clone(), (field, sm.initial.clone(), sm.transitions.iter().map(|t| (t.node.from.clone(), t.node.to.clone())).collect()));
+                }
+                _ => {}
+            }
+        }
+    }
+    // the signals: declared, with a body
+    struct Sig<'a> { cell: &'a str, decl: &'a ast::SignalDecl, on: &'a ast::OnSection, guards: Vec<&'a ast::LawGuard> }
+    let mut sigs: Vec<Sig> = Vec::new();
+    for c in &cells {
+        for s in &c.sections {
+            let Section::Face(face) = &s.node else { continue };
+            for d in &face.declarations {
+                let ast::FaceDecl::Signal(decl) = &d.node else { continue };
+                let who = format!("{}.{}", c.name, decl.name);
+                let on = c.sections.iter().find_map(|x| match &x.node { Section::OnSignal(on) if on.signal_name == decl.name => Some(on), _ => None });
+                let Some(on) = on else { left_out.push((who, "it has no body".to_string())); continue };
+                if crate::checker::flesh::is_hole(on) { left_out.push((who, "its body is not written yet".to_string())); continue; }
+                sigs.push(Sig { cell: &c.name, decl, on, guards: c.law_guards.iter().filter(|g| g.signal == decl.name).collect() });
+            }
+        }
+    }
+    for s in &sigs {
+        if !writes(&s.on.body) && s.guards.is_empty() && s.decl.requires.is_empty() && matches!(s.on.body.as_slice(), [one] if matches!(one.node, Statement::Return { .. })) {
+            w.queries.insert(format!("{}.{}", s.cell, s.decl.name));
+        }
+    }
+    let mut out = String::new();
+    out.push_str("// Engendré par `soma prove` : ne pas modifier. L'énoncé vient de la loi verrouillée et du squelette ;\n// seules les indications de `proofs/` sont de l'agent.\n\n");
+    for (name, f) in &w.records {
+        out.push_str(&format!("datatype {n} = {n}({})\n", f.iter().map(|(a, t)| format!("{}: {}", ident(a), t)).collect::<Vec<_>>().join(", "), n = ident(name)));
+    }
+    let mut class = String::from("\nclass Program {\n");
+    class.push_str(&fields);
+    class.push('\n');
+    // the signals that only read: functions. One that calls another waits for it.
+    let wanted: Vec<&Sig> = sigs.iter().filter(|s| w.queries.contains(&format!("{}.{}", s.cell, s.decl.name))).collect();
+    let mut pending: Vec<&Sig> = wanted.clone();
+    w.queries.clear();
+    let mut why: BTreeMap<String, String> = BTreeMap::new();
+    for _ in 0..=wanted.len() {
+        let mut next = Vec::new();
+        for s in pending {
+            let who = format!("{}.{}", s.cell, s.decl.name);
+            let Statement::Return { value } = &s.on.body[0].node else { continue };
+            w.touched.borrow_mut().clear();
+            let made = (|| -> R<(Vec<String>, String, String)> {
+                let params = s.decl.params.iter().map(|p| Ok(format!("{}: {}", ident(&p.name), w.ty(&p.ty.node)?))).collect::<R<Vec<_>>>()?;
+                let ret = w.ty(&s.decl.return_type.as_ref().ok_or("it declares no type for what it returns")?.node)?;
+                Ok((params, ret, w.expr(&value.node, s.cell)?))
+            })();
+            match made {
+                Ok((params, ret, e)) => {
+                    let f = format!("q_{}_{}", ident(s.cell), ident(&s.decl.name));
+                    let fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
+                    out.push_str(&format!("function {}({}): {} {{ {} }}\n", f, w.params_of(&fields).into_iter().chain(params).collect::<Vec<_>>().join(", "), ret, e));
+                    w.takes.insert(f, fields);
+                    w.queries.insert(who.clone());
+                    why.remove(&who);
+                }
+                Err(e) => { why.insert(who, e); next.push(s); }
+            }
+        }
+        if next.is_empty() { break; }
+        pending = next;
+    }
+    for (who, e) in why { left_out.push((who, e)); }
+    // the states of the law, where the skeleton says they live
+    let state_decl = |name: &str| laws.iter().flat_map(|l| l.states.iter()).find(|s| s.name == name);
+    let entity_ty = |entity: &str| -> String {
+        match program.cells.iter().find(|c| c.node.name == entity).and_then(|c| c.node.nominal.clone()).as_deref() { Some("Int") => "int".to_string(), _ => "string".to_string() }
+    };
+    let mut states_ok: BTreeSet<String> = BTreeSet::new();
+    for c in &cells {
+        for m in &c.maps {
+            let Some(decl) = state_decl(&m.node.state) else { continue };
+            let ret = if decl.ty == "Bool" { "bool" } else { "int" };
+            w.touched.borrow_mut().clear();
+            match w.expr(&m.node.expr.node, &c.name) {
+                Ok(e) => {
+                    let f = format!("st_{}", ident(&m.node.state));
+                    let fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
+                    out.push_str(&format!("function {}({}): {} {{ {} }}\n", f, w.params_of(&fields).into_iter().chain([format!("{}: {}", ident(&m.node.param), entity_ty(&decl.entity))]).collect::<Vec<_>>().join(", "), ret, e));
+                    w.takes.insert(f, fields);
+                    states_ok.insert(m.node.state.clone());
+                }
+                Err(e) => left_out.push((format!("state {}", m.node.state), e)),
+            }
+        }
+    }
+    // what always holds
+    let mut rules_left_out: Vec<(String, String)> = Vec::new();
+    let mut invs: Vec<(String, String)> = Vec::new(); // (rule, predicate name)
+    fn states_of(c: &GuardCond, out: &mut Vec<String>) {
+        fn op(o: &GuardOperand, out: &mut Vec<String>) { match o { GuardOperand::State { name, arg, .. } => { out.push(name.clone()); op(arg, out); } GuardOperand::Sum(ts) => for (_, t) in ts { op(t, out); }, _ => {} } }
+        match c { GuardCond::Not(a) => states_of(a, out), GuardCond::And(a, b) | GuardCond::Or(a, b) => { states_of(a, out); states_of(b, out); } GuardCond::Holds(o) => op(o, out), GuardCond::Cmp(l, _, r) => { op(l, out); op(r, out); } }
+    }
+    for m in monitors {
+        let mut used = Vec::new();
+        states_of(&m.cond, &mut used);
+        if let Some(missing) = used.iter().find(|s| !states_ok.contains(*s)) { rules_left_out.push((m.rule.clone(), format!("its state `{}` could not be written", missing))); continue; }
+        let entity = used.first().and_then(|s| state_decl(s)).map(|d| entity_ty(&d.entity)).unwrap_or_else(|| "string".to_string());
+        w.touched.borrow_mut().clear();
+        match w.guard(&m.cond) {
+            Ok(g) => {
+                let name = format!("Rule_{}", ident(&m.rule));
+                let fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
+                out.push_str(&format!("// {} — {}\nghost predicate {}({}) {{ forall {}: {} :: {} }}\n", m.rule, m.sentence, name, w.params_of(&fields).join(", "), ident(&m.var), entity, g));
+                invs.push((m.rule.clone(), format!("{}({})", name, fields.join(", "))));
+                w.takes.insert(name, fields);
+            }
+            Err(e) => rules_left_out.push((m.rule.clone(), e)),
+        }
+    }
+    out.push_str(&class);
+    // the signals that write: one method each, one `ensures` per rule
+    let mut obligations = Vec::new();
+    let back = all_fields.iter().map(|f| format!("{f} := before_{f};", f = f)).collect::<Vec<_>>().join(" ");
+    for s in &sigs {
+        let who = format!("{}.{}", s.cell, s.decl.name);
+        if w.queries.contains(&who) || left_out.iter().any(|(n, _)| n == &who) { continue; }
+        let made = (|| -> R<(String, Vec<(String, usize)>)> {
+            let params = s.decl.params.iter().map(|p| Ok(format!("{}: {}", ident(&p.name), w.ty(&p.ty.node)?))).collect::<R<Vec<_>>>()?;
+            let ret = match &s.decl.return_type { Some(t) => w.ty(&t.node).ok().filter(|t| ["int", "string", "bool"].contains(&t.as_str())), None => None };
+            let mut t = format!("  method {}_{}({}){}\n", ident(s.cell), ident(&s.decl.name), params.join(", "), ret.as_ref().map(|r| format!(" returns (result: {})", r)).unwrap_or_default());
+            for r in &s.decl.requires { t.push_str(&format!("    requires {}  // its contract\n", w.expr(&r.node, s.cell)?)); }
+            for g in &s.guards { t.push_str(&format!("    requires {}  // {}: {}\n", w.guard(&g.cond)?, g.rule, g.shown)); }
+            for (_, p) in &invs { t.push_str(&format!("    requires {}\n", p)); }
+            t.push_str("    modifies this\n");
+            let mut ens = Vec::new();
+            for (rule, p) in &invs {
+                ens.push((rule.clone(), t.lines().count() + 1));
+                t.push_str(&format!("    ensures {}\n", p));
+            }
+            t.push_str("  {\n");
+            for f in &all_fields { t.push_str(&format!("    var before_{f} := {f};\n", f = f)); }
+            // what a refusal returns is never read: any value
+            match ret.as_deref() { Some("int") => t.push_str("    result := 0;\n"), Some("string") => t.push_str("    result := \"\";\n"), Some("bool") => t.push_str("    result := false;\n"), _ => {} }
+            let mut body = String::new();
+            w.body(&s.on.body, s.cell, &back, ret.is_some(), "    ", &mut body)?;
+            // the hints of the agent go before every way out
+            if let Some(h) = hints.get(&who) {
+                let h: String = h.lines().map(|l| format!("    {}\n", l.trim())).collect();
+                body = body.replace("    return;\n", &format!("{}    return;\n", h));
+                if !body.trim_end().ends_with("return;") { body.push_str(&h); }
+            }
+            t.push_str(&body);
+            t.push_str("  }\n\n");
+            Ok((t, ens))
+        })();
+        match made {
+            Ok((t, ens)) => {
+                let base = out.lines().count();
+                for (rule, line) in ens { obligations.push(Obligation { signal: who.clone(), rule, line: base + line }); }
+                out.push_str(&t);
+            }
+            Err(e) => left_out.push((who, e)),
+        }
+    }
+    out.push_str("}\n");
+    for (slot, why) in untyped {
+        // a slot left out makes every signal that touches it fail to translate: said once, here
+        left_out.push((format!("slot {}", slot), why));
+    }
+    Model { text: out, obligations, left_out, rules_left_out }
+}
+
+fn hints_of(root: &std::path::Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(dir) = std::fs::read_dir(root.join("proofs")) else { return out };
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if let Some(who) = name.strip_suffix(".hint") {
+            if let Ok(t) = std::fs::read_to_string(e.path()) { out.insert(who.to_string(), t); }
+        }
+    }
+    out
+}
+
+/// `soma prove app.cell ["RULE"] [--emit DIR] [--json]`
+pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, json: bool, registry: &mut Registry) {
+    let stop = |m: String| -> ! { eprintln!("error: {}", m); std::process::exit(4) };
+    crate::interpreter::set_edition_beside(path);
+    let source = read_source(path);
+    let file_str = path.display().to_string();
+    let tokens = lex_with_location(&source, Some(&file_str));
+    let mut program = parse_with_location(tokens, Some(&source), Some(&file_str));
+    resolve_imports(&mut program, path);
+    load_meta_cells_from_program(&program, registry, path);
+    {
+        let mut chk = crate::checker::Checker::new(registry);
+        chk.source = Some((file_str.clone(), source.clone()));
+        chk.check(&program);
+        if chk.has_errors() { stop(format!("{} fails `soma check`: `soma check {}` first", file_str, file_str)); }
+    }
+    let root = crate::project::root(path);
+    let manifest = crate::pkg::manifest::Manifest::load(&root.join("soma.toml")).ok();
+    let loaded = law::load(manifest.as_ref(), &root);
+    let all = law::monitors(&program, &loaded.laws);
+    if let Some(id) = rule {
+        if !loaded.laws.iter().flat_map(|l| l.rules.iter()).any(|r| r.id == id) { stop(format!("no rule \"{}\" in the laws of this program", id)); }
+    }
+    let monitors: Vec<law::Monitor> = all.into_iter().filter(|m| rule.is_none_or(|id| m.rule == id)).collect();
+    if monitors.is_empty() {
+        stop(format!("nothing to prove{}: a rule is proven when it says what always holds (`always p: …`) and each of its states is mapped", rule.map(|r| format!(" for the rule \"{}\"", r)).unwrap_or_default()));
+    }
+    let hints = hints_of(&root);
+    let m = model(&program, &loaded.laws, &monitors, &hints);
+    let dir = emit.cloned().unwrap_or_else(|| std::env::temp_dir().join(format!("soma_prove_{}", std::process::id())));
+    if let Err(e) = std::fs::create_dir_all(&dir) { stop(format!("cannot write {}: {}", dir.display(), e)); }
+    let file = dir.join("Program.dfy");
+    if let Err(e) = std::fs::write(&file, &m.text) { stop(format!("cannot write {}: {}", file.display(), e)); }
+
+    // the judge
+    let ran = std::process::Command::new("dafny").args(["verify", "--verification-time-limit", "30"]).arg(&file).output();
+    let (judged, failed_lines, raw): (bool, BTreeSet<usize>, String) = match ran {
+        Err(_) => (false, BTreeSet::new(), String::new()),
+        Ok(o) => {
+            let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            let mut lines = BTreeSet::new();
+            // `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
+            for l in text.lines().filter(|l| l.contains("Related location") && l.contains("postcondition")) {
+                if let Some(n) = l.split('(').nth(1).and_then(|x| x.split(',').next()).and_then(|x| x.parse::<usize>().ok()) { lines.insert(n); }
+            }
+            if !text.contains("Dafny program verifier finished") { stop(format!("dafny did not read the model ({}):\n{}", file.display(), text.lines().take(12).collect::<Vec<_>>().join("\n"))); }
+            (true, lines, text)
+        }
+    };
+    let other_errors = raw.lines().filter(|l| l.contains(": Error")).filter(|l| !l.contains("postcondition could not be proved")).count();
+    let verdict = |o: &Obligation| if !judged { "not judged" } else if failed_lines.contains(&o.line) { "not proved" } else { "proved" };
+    let proved = m.obligations.iter().filter(|o| verdict(o) == "proved").count();
+    let not_proved = m.obligations.iter().filter(|o| verdict(o) == "not proved").count();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "schema": "soma.prove/1",
+            "judged": judged,
+            "model": file.display().to_string(),
+            "obligations": m.obligations.iter().map(|o| serde_json::json!({ "signal": o.signal, "rule": o.rule, "verdict": verdict(o) })).collect::<Vec<_>>(),
+            "not_translated": m.left_out.iter().map(|(w, why)| serde_json::json!({ "what": w, "why": why })).collect::<Vec<_>>(),
+            "rules_not_stated": m.rules_left_out.iter().map(|(r, why)| serde_json::json!({ "rule": r, "why": why })).collect::<Vec<_>>(),
+            "other_errors": other_errors,
+        })).unwrap());
+    } else {
+        for o in &m.obligations {
+            let mark = match verdict(o) { "proved" => "✓", "not proved" => "✗", _ => "·" };
+            println!("  {} {} keeps \"{}\": {}", mark, o.signal, o.rule, match verdict(o) {
+                "proved" => "proved for every call, on every state where the rule holds".to_string(),
+                "not proved" => format!("not proved — a hint in proofs/{}.hint (Dafny statements, e.g. `assert …;`), or the body does not keep the rule: `soma attack` looks for a trace", o.signal),
+                _ => "not judged".to_string(),
+            });
+        }
+        for (w, why) in &m.left_out { println!("  · {} — not translated: {}", w, why); }
+        for (r, why) in &m.rules_left_out { println!("  · rule \"{}\" — not stated: {}", r, why); }
+        if other_errors > 0 { println!("  ! dafny reports {} other error(s) in the model (a hint that does not hold, or a limit of the translation): {}", other_errors, file.display()); }
+        if !judged {
+            println!("not judged: `dafny` is not installed — the obligations are written in {} (`brew install dafny`, or https://dafny.org)", file.display());
+        } else {
+            println!("{} of {} obligation(s) proved; {} not proved; {} signal(s) or state(s) not translated — the model: {}", proved, m.obligations.len(), not_proved, m.left_out.len(), file.display());
+            println!("(proved on the model Soma derives from the program: guards and contracts hold on entry, a refusal writes nothing. What is not translated is NOT proven.)");
+        }
+    }
+    std::process::exit(if !judged { 2 } else if not_proved > 0 || other_errors > 0 { 1 } else { 0 });
+}

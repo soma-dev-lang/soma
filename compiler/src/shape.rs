@@ -108,7 +108,7 @@ pub fn run(ctx: &Ctx, agent: &str, typed: &str, line: &[String], rest: &[String]
     // a folded name, typed in a role: it runs, under the name of its command
     let out = match agent {
         "check" if typed == "check" && !flag(rest, "--unstated") && !flag(rest, "--fix") && !flag(rest, "--target") => check(ctx, line, rest),
-        "verify" => verify(ctx, line, rest),
+        "verify" if !flag(rest, "--rules") => verify(ctx, line, rest),
         "test" => test(ctx, line, rest),
         "next" if typed == "next" && flag(rest, "--wave") => wave(ctx, rest),
         "next" if typed == "next" && !flag(rest, "--list") => next(ctx, rest),

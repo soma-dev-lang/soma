@@ -87,7 +87,13 @@ fn steps(stmts: &[Spanned<Statement>], cell: &str, slots: &BTreeSet<String>, in_
                 for a in args { expr_steps(&a.node, cell, slots, in_loop, false, out); }
                 out.push(Step { effect: Effect::Emit(signal_name.clone()), in_loop, in_try: false });
             }
-            Statement::Require { under, else_signal, .. } => out.push(Step { effect: Effect::Require(under.clone(), else_signal.clone()), in_loop, in_try: false }),
+            // `under "ID"` alone marks the branch that handles a rule: it never refuses
+            Statement::Require { else_signal, .. } if else_signal == crate::checker::law::LAW_HANDLED => {}
+            Statement::Require { under, else_signal, .. } => {
+                // `else Tag "detail"`: the tag, without its detail
+                let tag = else_signal.split('\u{1f}').next().unwrap_or(else_signal).to_string();
+                out.push(Step { effect: Effect::Require(under.clone(), tag), in_loop, in_try: false })
+            }
             Statement::MethodCall { target, method, args } => {
                 for a in args { expr_steps(&a.node, cell, slots, in_loop, false, out); }
                 if slots.contains(target) && WRITES.contains(&method.as_str()) { out.push(Step { effect: Effect::Write, in_loop, in_try: false }); }

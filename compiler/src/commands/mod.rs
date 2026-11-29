@@ -20,6 +20,7 @@ pub mod modules;
 pub mod review;
 pub mod agent_setup;
 pub mod fill;
+pub mod prove;
 pub mod refute;
 pub mod refs;
 pub mod docs;

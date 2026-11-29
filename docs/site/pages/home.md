@@ -50,7 +50,7 @@ main pre{max-height:25rem;overflow:auto}
 
 <div class="three">
 <div class="card"><h3>The mason does not move a load-bearing wall</h3><p>The agent writes inside the plans. Code that steps outside what it was allowed to touch is refused; changing the plans is a separate act, and it prints what changed.</p></div>
-<div class="card"><h3>The inspector comes before the concrete sets</h3><p>Every error is caught before anything runs, and says what to write instead. A rule written once holds on every path, or Soma refuses the program.</p></div>
+<div class="card"><h3>The inspector comes before the concrete sets</h3><p>What the checker can judge is refused before anything runs, and each refusal says what to write instead; the rest is checked when it runs, and the last line says what was not judged. A rule written once holds on every path, or Soma refuses the program.</p></div>
 <div class="card"><h3>You read the plans, not every brick</h3><p>You review the rules and the structure: a few hundred lines. Soma holds the rest to them. The same method built a 69,000-line program.</p></div>
 </div>
 
@@ -102,7 +102,7 @@ The mason does not sign the plans. [Roles](/guide/roles): five of them, and what
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
-The current release is **Soma 5.2.0** ([release notes](/changelog/5.2.0)). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
+The current release is **Soma 5.3.0** ([release notes](/changelog/5.3.0)). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
 
 <style>
 .feat{display:block;margin:1.8rem 0 .4rem;border:1px solid var(--accent);border-radius:12px;padding:1.2rem 1.3rem;background:var(--panel);color:var(--fg)}

@@ -79,7 +79,22 @@ rule "SAN-02" "No payment to a frozen holder"
 
 A condition is `not`, `and`, `or`, parentheses, a state of a parameter, and
 a comparison between an Int state or an Int parameter and a number or a
-parameter. No arithmetic, no call, no quantifier (E0132): its owner reads it.
+parameter. Either side may be a sum (`+`, `-`) of Int states, Int parameters
+and numbers: `refunded(o) + n <= captured(o)`, `taken(a) - back(a) == left(a)`
+— conservation is read in the law, not hidden in a `maps` (RFC 0011). No
+product, no call, no quantifier (E0132): its owner reads it.
+
+A test reads a state of the law by its name — `assert captured("o1") == 500`
+in a `cell test` — where the skeleton says it lives (`maps`): no formula is
+copied into the test.
+
+What a rule says always holds is checked at each write, searched by
+`soma refute --search` up to a depth, and — a prototype, RFC 0012 — proven
+for every sequence of calls by `soma verify --rules` (`soma prove`): Soma
+derives one obligation per signal that writes and per `always`, Dafny
+judges, and what is not translated is named, never counted as proven. It
+needs `dafny` installed; without it the obligations are written and the
+answer is `not judged`.
 
 The skeleton says how the program corresponds:
 

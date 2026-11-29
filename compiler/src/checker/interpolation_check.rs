@@ -1747,10 +1747,15 @@ impl<'a> Walker<'a> {
         let suggestion = suggest(name, self.scope.iter().chain(self.index.known.iter()))
             .map(|s| format!(" (did you mean '{}'?)", s))
             .unwrap_or_default();
+        // `Shop.capture(…)` in a file that does not name the program: the
+        // commonest cause in a file of tests, and the message said nothing of it
+        let other_file = if name.starts_with(|c: char| c.is_uppercase()) {
+            format!(". If `{name}` is a cell of another file, this file must name that file on its first line: `use app` (a file of tests `use`s the program it tests)")
+        } else { String::new() };
         self.issues.push(InterpolationIssue {
             message: format!(
                 "undefined variable '{name}'{suggestion} — no let, parameter, loop variable, \
-                 match binding or memory slot with that name is in scope"
+                 match binding or memory slot with that name is in scope{other_file}"
             ),
             span,
             warning: self.try_depth > 0,

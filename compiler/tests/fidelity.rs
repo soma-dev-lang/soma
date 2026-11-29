@@ -78,7 +78,7 @@ fn the_last_line_says_what_was_not_judged() {
     assert_eq!(code, 0, "{out}");
     let last = out.lines().last().unwrap();
     // every number, zero included; what no tool judges first, what the frames show after
-    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law, 0 signals that realize one rule, not a term, 1 module (no law says `uses`)", "{out}");
+    assert_eq!(last, "conforms to its frames and to the formal rules of its law — fidelity not judged: 1 rule in a sentence (no tool reads them), 1 silent signal, 4 signals neither entry nor internal, 2 signals nobody calls, 1 event nobody hears, 1 slot read only by its writers, 0 slots that copy what a listener hears, second paths not computed (no signal says entry), held states not computed (no slot says held), 2 signals under no law, 0 signals that realize one rule, not a term, 1 module (no law says `uses`)", "{out}");
     // (`level` and `moved` serve, owe and are exempt from no rule)
     assert_eq!(v_none(&d), serde_json::json!(["Shelf.level", "Shelf.moved"]));
     let (out, _) = soma(&d, &["check", "app.cell", "--json"]);

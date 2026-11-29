@@ -135,3 +135,28 @@ fn the_architect_has_no_more_commands_than_before() {
     let (out, _) = soma(&d, &["--role", "squelette", "--help"]);
     assert_eq!(out.lines().filter(|l| l.starts_with("  soma ")).count(), 7, "{out}");
 }
+
+#[test]
+fn a_branch_marked_under_a_rule_is_no_refusal_and_a_tag_is_shown_without_its_detail() {
+    let d = std::env::temp_dir().join(format!("soma_architect_{}_marked", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (out, code) = soma(&d, &["init", "--law", "shop"]);
+    assert_eq!(code, 0, "{out}");
+    let p = d.join("shop");
+    let (out, _) = soma(&p, &["skeleton", "app.cell", "Shop.refund", "--cascade"]);
+    // PAY-04 is handled in a branch (`under "PAY-04"`), not refused; TooMuch has a detail
+    assert!(!out.contains("require under \"PAY-04\"") && out.contains("require else TooMuch") && !out.contains("TooMuchorder"), "{out}");
+}
+
+#[test]
+fn a_slot_only_listeners_write_is_counted_as_a_copy() {
+    let p = project("copy");
+    // `seen` of Late is written by the listener of `invoice_changed` and by what only it calls
+    let (out, _) = soma(&p, &["check", "app.cell"]);
+    assert!(out.contains("1 slot that copies what a listener hears"), "{out}");
+    let (json, _) = soma(&p, &["check", "app.cell", "--json"]);
+    assert!(json.contains("Late.seen — written only by listeners (invoice_changed, judge) of what Invoices.adjust, Invoices.validate emit"), "{json}");
+    // a slot its own cell's entries write is no copy
+    assert!(!json.contains("Invoices.done —") && !json.contains("Accounts.ice —"), "{json}");
+}

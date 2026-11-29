@@ -57,11 +57,22 @@ pub struct ActionDecl {
 
 /// What a condition compares: a state applied to a parameter, a parameter, a number.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Operand { State(String, String), Param(String), Int(i64) }
+pub enum Operand {
+    State(String, String), Param(String), Int(i64),
+    /// RFC 0011: a sum of the three above — `(true, x)` is subtracted
+    Sum(Vec<(bool, Operand)>),
+}
+
+impl Operand {
+    /// The states, parameters and numbers it is made of (itself, when it is no sum).
+    pub fn leaves(&self) -> Vec<&Operand> {
+        match self { Operand::Sum(ts) => ts.iter().map(|(_, t)| t).collect(), o => vec![o] }
+    }
+}
 
 /// The closed condition language of a rule: `not`, `and`, `or`, a state of a
-/// parameter, a comparison. No arithmetic, no call, no quantifier — the
-/// owner of the law reads it.
+/// parameter, a comparison, and (RFC 0011) a sum on either side of it. No
+/// product, no call, no quantifier — the owner of the law reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cond {
     Not(Box<Cond>),
@@ -286,7 +297,7 @@ fn formal_tokens(line: &str) -> Result<Vec<F>, String> {
     Ok(out)
 }
 
-const CLOSED: &str = "a condition is made of `not`, `and`, `or`, parentheses, a state of a parameter (`frozen(h)`) and a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between an Int state or an Int parameter and a number or a parameter";
+const CLOSED: &str = "a condition is made of `not`, `and`, `or`, parentheses, a state of a parameter (`frozen(h)`) and a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between an Int state or an Int parameter and a number or a parameter, either side a sum of them (`+`, `-`)";
 
 struct CondParser<'a> { t: &'a [F], i: usize }
 
@@ -314,22 +325,34 @@ impl CondParser<'_> {
             self.i += 1;
             return Ok(inner);
         }
-        let left = self.operand()?;
+        let left = self.sum()?;
         if let Some(F::P(op)) = self.peek().cloned() {
             if ["==", "!=", "<", "<=", ">", ">="].contains(&op.as_str()) {
                 self.i += 1;
-                let right = self.operand()?;
+                let right = self.sum()?;
                 return Ok(Cond::Cmp(left, op, right));
             }
-            if ["+", "-", "*", "/", "%"].contains(&op.as_str()) {
-                return Err(format!("`{}` is arithmetic, which a law does not hold: compare a state or a parameter with a number or a parameter, and let a state carry the sum (`state exposure(Holder): Int`) — {}", op, CLOSED));
+            if ["*", "/", "%"].contains(&op.as_str()) {
+                return Err(format!("`{}` is not of the law: a law holds a sum (`+` and `-` between Int states, Int parameters and numbers), and a state carries anything else (`state exposure(Holder): Int`) — {}", op, CLOSED));
             }
         }
         match left {
+            Operand::Sum(_) => Err(format!("a sum alone is not a condition: compare it (`taken(o) - back(o) >= 0`) — {}", CLOSED)),
             Operand::State(s, p) => Ok(Cond::Holds(s, p)),
             // a bare parameter or number is judged with the declarations (it has no Bool reading)
             other => Ok(Cond::Cmp(other, "bare".to_string(), Operand::Int(0))),
         }
+    }
+    /// RFC 0011: `a + b - c`, flat; one operand alone stays itself
+    fn sum(&mut self) -> Result<Operand, String> {
+        let first = self.operand()?;
+        let mut terms = vec![(false, first)];
+        while let Some(F::P(op)) = self.peek().cloned() {
+            if op != "+" && op != "-" { break; }
+            self.i += 1;
+            terms.push((op == "-", self.operand()?));
+        }
+        Ok(if terms.len() == 1 { terms.pop().unwrap().1 } else { Operand::Sum(terms) })
     }
     fn operand(&mut self) -> Result<Operand, String> {
         match self.peek().cloned() {
@@ -451,8 +474,9 @@ fn check_formal(law: &Law, file: &str) -> Vec<(&'static str, String)> {
         walk(&f.cond, &mut |c| match c {
             Cond::Holds(s, p) => state_of(s, p, "Bool", &mut problems),
             Cond::Cmp(l, op, r) => {
-                for o in [l, r] {
+                for o in l.leaves().into_iter().chain(if op == "bare" { vec![] } else { r.leaves() }) {
                     match o {
+                        Operand::Sum(_) => {}
                         Operand::State(s, p) => state_of(s, p, "Int", &mut problems),
                         Operand::Param(p) => match ty(p) {
                             None => problems.push(format!("`{}` is not a parameter of `{}`", p, signature)),
@@ -461,7 +485,6 @@ fn check_formal(law: &Law, file: &str) -> Vec<(&'static str, String)> {
                         },
                         Operand::Int(_) => {}
                     }
-                    if op == "bare" { break; }
                 }
                 if op == "bare" && !matches!(l, Operand::Param(p) if ty(p).is_none()) && problems.is_empty() {
                     problems.push("a parameter or a number alone is not a condition: compare it (`n > 0`)".to_string());
@@ -1118,7 +1141,7 @@ struct CellView<'a> {
 
 /// The states a condition speaks of.
 fn cond_states(c: &Cond, out: &mut Vec<String>) {
-    let operand = |o: &Operand, out: &mut Vec<String>| if let Operand::State(s, _) = o { if !out.contains(s) { out.push(s.clone()); } };
+    let operand = |o: &Operand, out: &mut Vec<String>| for t in o.leaves() { if let Operand::State(s, _) = t { if !out.contains(s) { out.push(s.clone()); } } };
     match c {
         Cond::Not(a) => cond_states(a, out),
         Cond::And(a, b) | Cond::Or(a, b) => { cond_states(a, out); cond_states(b, out); }
@@ -1129,7 +1152,11 @@ fn cond_states(c: &Cond, out: &mut Vec<String>) {
 
 /// A condition of the law over the names of a signal: `not frozen(holder)`.
 fn cond_text(c: &Cond, bind: &dyn Fn(&str) -> String) -> String {
-    let operand = |o: &Operand| match o { Operand::State(s, p) => format!("{}({})", s, bind(p)), Operand::Param(p) => bind(p), Operand::Int(n) => n.to_string() };
+    let leaf = |o: &Operand| match o { Operand::State(s, p) => format!("{}({})", s, bind(p)), Operand::Param(p) => bind(p), Operand::Int(n) => n.to_string(), Operand::Sum(_) => String::new() };
+    let operand = |o: &Operand| match o {
+        Operand::Sum(ts) => ts.iter().enumerate().map(|(i, (minus, t))| format!("{}{}", if i == 0 { "" } else if *minus { " - " } else { " + " }, leaf(t))).collect::<String>(),
+        o => leaf(o),
+    };
     match c {
         Cond::Not(a) => format!("not {}", match **a { Cond::And(..) | Cond::Or(..) => format!("({})", cond_text(a, bind)), _ => cond_text(a, bind) }),
         Cond::And(a, b) => format!("{} and {}", match **a { Cond::Or(..) => format!("({})", cond_text(a, bind)), _ => cond_text(a, bind) }, match **b { Cond::Or(..) => format!("({})", cond_text(b, bind)), _ => cond_text(b, bind) }),
@@ -1166,8 +1193,11 @@ pub fn derive(program: &mut Program, root: &Path) {
             let (cell, param, expr) = maps.get(s)?;
             Some(GuardOperand::State { name: s.to_string(), cell: cell.clone(), param: param.clone(), expr: expr.clone(), arg: Box::new(arg(p)?) })
         };
+        let leaf = |o: &Operand| -> Option<GuardOperand> {
+            match o { Operand::State(s, p) => state(s, p), Operand::Param(p) => arg(p), Operand::Int(n) => Some(GuardOperand::Int(*n)), Operand::Sum(_) => None }
+        };
         let operand = |o: &Operand| -> Option<GuardOperand> {
-            match o { Operand::State(s, p) => state(s, p), Operand::Param(p) => arg(p), Operand::Int(n) => Some(GuardOperand::Int(*n)) }
+            match o { Operand::Sum(ts) => Some(GuardOperand::Sum(ts.iter().map(|(m, t)| leaf(t).map(|g| (*m, g))).collect::<Option<Vec<_>>>()?)), o => leaf(o) }
         };
         Some(match c {
             Cond::Not(a) => GuardCond::Not(Box::new(build(a, arg, maps)?)),
@@ -1256,8 +1286,11 @@ pub fn monitors(program: &Program, laws: &[Law]) -> Vec<Monitor> {
             let (cell, param, expr) = maps.get(s)?;
             Some(GuardOperand::State { name: s.to_string(), cell: cell.clone(), param: param.clone(), expr: expr.clone(), arg: Box::new(GuardOperand::Param(p.to_string())) })
         };
+        let leaf = |o: &Operand| -> Option<GuardOperand> {
+            match o { Operand::State(s, p) => state(s, p), Operand::Param(p) => Some(GuardOperand::Param(p.clone())), Operand::Int(n) => Some(GuardOperand::Int(*n)), Operand::Sum(_) => None }
+        };
         let operand = |o: &Operand| -> Option<GuardOperand> {
-            match o { Operand::State(s, p) => state(s, p), Operand::Param(p) => Some(GuardOperand::Param(p.clone())), Operand::Int(n) => Some(GuardOperand::Int(*n)) }
+            match o { Operand::Sum(ts) => Some(GuardOperand::Sum(ts.iter().map(|(m, t)| leaf(t).map(|g| (*m, g))).collect::<Option<Vec<_>>>()?)), o => leaf(o) }
         };
         Some(match c {
             Cond::Not(a) => GuardCond::Not(Box::new(build(a, maps)?)),
@@ -1793,6 +1826,59 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
                 });
                 report.hints.push(format!("`{}` — changed only by `silent` signals: {}", st, silent.iter().map(|w| format!("`{}`", w)).collect::<Vec<_>>().join(", ")));
             }
+        }
+    }
+    // A guard that compares an Int state of an entity with a value the caller
+    // gives. A state of an entity the program has never seen reads as its
+    // default (0): with a small enough value the guard lets an unknown entity
+    // through. Found by execution on the field project (`etat(x) > jour`, a
+    // negative day); nothing in the law said the entity had to exist.
+    for r in &rules {
+        let Some(f) = &r.requires else { continue };
+        // the entities the guard already asks a Bool state of, positively: taken as "it exists"
+        fn asked(c: &Cond, neg: bool, out: &mut Vec<String>) {
+            match c {
+                Cond::Not(a) => asked(a, !neg, out),
+                Cond::And(a, b) | Cond::Or(a, b) => { asked(a, neg, out); asked(b, neg, out); }
+                Cond::Holds(_, p) => if !neg { out.push(p.clone()); },
+                Cond::Cmp(..) => {}
+            }
+        }
+        fn compared(c: &Cond, out: &mut Vec<(String, String, String)>) {
+            match c {
+                Cond::Not(a) => compared(a, out),
+                Cond::And(a, b) | Cond::Or(a, b) => { compared(a, out); compared(b, out); }
+                Cond::Holds(..) => {}
+                Cond::Cmp(l, op, rr) => if op != "bare" {
+                    for (x, y) in [(l, rr), (rr, l)] {
+                        let against: Vec<&String> = y.leaves().into_iter().filter_map(|o| if let Operand::Param(p) = o { Some(p) } else { None }).collect();
+                        if against.is_empty() { continue; }
+                        for o in x.leaves() { if let Operand::State(st, p) = o { out.push((st.clone(), p.clone(), against[0].clone())); } }
+                    }
+                }
+            }
+        }
+        // every rule on the same action guards the same call: what another rule asks of
+        // the entity counts (the parameters are matched by their place, not their name)
+        let mut exists = Vec::new();
+        for other in rules.iter().filter_map(|o| o.requires.as_ref()).filter(|o| o.action == f.action) {
+            let mut theirs = Vec::new();
+            asked(&other.cond, false, &mut theirs);
+            for name in theirs {
+                if let Some(mine) = other.params.iter().position(|x| x == &name).and_then(|i| f.params.get(i)) { exists.push(mine.clone()); }
+            }
+        }
+        let mut found = Vec::new();
+        compared(&f.cond, &mut found);
+        found.retain(|(_, p, _)| !exists.contains(p));
+        found.dedup();
+        if let Some((st, p, against)) = found.first() {
+            report.questions.push(Question {
+                id: format!("default-read:{}", r.id),
+                text: format!("the guard of \"{}\" compares the state `{}({})` with `{}`, a value the caller gives, and asks nothing else of `{}`. A state of an entity the program has never seen reads as 0: with a `{}` small enough, the guard lets an unknown `{}` through. Is that meant — or should the rule also ask that `{}` exists (a Bool state of it: `… and known({})`)?",
+                    r.id, st, p, against, p, against, p, p, p),
+                fact: f.text.clone(), rules: vec![r.id.clone()], signals: Vec::new(),
+            });
         }
     }
     for view in &cells {

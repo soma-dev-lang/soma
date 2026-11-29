@@ -1828,6 +1828,8 @@ impl<'a> Checker<'a> {
                 for s in &c.node.sections {
                     if let Section::OnSignal(on) = &s.node { defined.insert(on.signal_name.clone()); }
                 }
+                // a state of the law is read from a test by its name (`maps`)
+                for m in &c.node.maps { defined.insert(m.node.state.clone()); }
             }
             let builtins = names::builtin_names();
             for cell in program.cells.iter().filter(|c| c.node.kind == CellKind::Test) {

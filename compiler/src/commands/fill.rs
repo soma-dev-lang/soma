@@ -175,6 +175,21 @@ pub fn cmd_fill(path: &PathBuf, target: &str, body_file: Option<&PathBuf>, rejec
     }
     // where the flesh of the cell lives
     let root = crate::project::root(path);
+    // One fill at a time per project, from the reading of the flesh to the
+    // last write (a rejected body puts the file back): two agents filling
+    // at once each read the file, and the second write erased the first
+    // body — announced as written. The lock is beside nothing of the
+    // project: a file in the temporary folder, named after the project.
+    let _held = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone()).hash(&mut h);
+        let lock = std::env::temp_dir().join(format!("soma-fill-{:016x}.lock", h.finish()));
+        match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock) {
+            Ok(f) => { let _ = f.lock(); Some(f) }
+            Err(_) => None,
+        }
+    };
     let mut files = Vec::new();
     collect_cells(&root, &mut files);
     let mut blocks: Vec<Flesh> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok().map(|t| flesh_in(f, &t, cell, name))).flatten().collect();
@@ -403,6 +418,31 @@ fn first_thing(path: &PathBuf, only: Option<&str>, scope: Option<&super::scope::
             && of_scope.as_ref().is_none_or(|names| names.contains(r["cell"].as_str().unwrap_or(""))))) {
             return Item { kind: "test", target: r["cell"].as_str().unwrap_or("").to_string(),
                 reason: format!("{} — {}", r["rule"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or("")), command: format!("soma test {}", entry), then: None };
+        }
+    }
+    // 8b. the files of tests beside the program (`tests/*.cell`, and beside the
+    // entry): a red test there, with or without `under`, is a failing test.
+    // `next` answered "complete — no failing test" with one red in tests/.
+    if scope.is_none() && only.is_none() {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for d in [dir.clone(), dir.join("tests")] {
+            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "cell") && p.file_name().is_some_and(|n| n.to_string_lossy() != entry)
+                    && std::fs::read_to_string(&p).is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("cell test "))) { files.push(p); }
+            }
+        }
+        files.sort();
+        for f in files {
+            let shown = f.strip_prefix(&dir).unwrap_or(&f).display().to_string();
+            let Some(t) = run_json(&dir, &["test", &shown, "--json"]) else {
+                return Item { kind: "test", target: shown.clone(), reason: "this file of tests did not run".to_string(), command: format!("soma test {}", shown), then: None };
+            };
+            if let Some(r) = t["results"].as_array().and_then(|rs| rs.iter().find(|r| r["status"] != "pass")) {
+                return Item { kind: "test", target: r["cell"].as_str().unwrap_or("").to_string(),
+                    reason: format!("{} — {} (in {})", r["rule"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""), shown), command: format!("soma test {}", shown), then: None };
+            }
         }
     }
     // all that is left waits for the owner: this is not yours (exit 3)

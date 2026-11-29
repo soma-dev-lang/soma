@@ -93,7 +93,8 @@ fn a_law_declares_entities_states_actions_and_the_formal_reading_of_a_rule() {
 #[test]
 fn a_condition_outside_the_closed_language_is_refused_with_the_nearest_form() {
     for (requires, says) in [
-        ("requires Payment(h, n): exposure(h) + n < 1000000", "arithmetic"),
+        // RFC 0011: a sum is of the law; a product is not
+        ("requires Payment(h, n): exposure(h) * n < 1000000", "a law holds a sum"),
         ("requires Payment(h, n): max(n, 3) > 0", "one parameter"),
         ("requires Payment(h, n): forall x: frozen(x)", "quantifier"),
         ("requires Payment(h, n): frozen(h) == \"yes\"", "Bool"),

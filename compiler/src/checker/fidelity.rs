@@ -36,6 +36,9 @@ pub struct NotJudged {
     pub unheard: Vec<String>,
     /// slots written, and read by no other signal, no `maps`, no invariant
     pub writer_only: Vec<String>,
+    /// slots written only by listeners of another cell's events: a copy of
+    /// what the emitter knows. With the reason, after ` — `.
+    pub kept_by_hand: Vec<String>,
     /// `entry` signals that take an entity the law guards and neither realize
     /// an action on it nor call a signal that does. `None`: no signal says
     /// `entry`, so nothing could be computed.
@@ -131,6 +134,33 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
             // an entry is called from outside: that nobody calls it inside says nothing
             if !b.frame.entry && !called.contains(&who) && !emitted.contains(&b.name) { out.uncalled.push(who); }
         }
+        // the signals of this cell that only react to another cell's events:
+        // a listener of an event emitted elsewhere, and what only such signals
+        // call. Nothing outside calls them, no entry is among them.
+        let mut drivers: std::collections::BTreeMap<&str, Vec<(bool, String, bool)>> = std::collections::BTreeMap::new(); // (same cell, who, by a call)
+        let mut outside_emitters: BTreeSet<String> = BTreeSet::new();
+        for b in &sk.bones {
+            let me = format!("{}.{}", sk.cell.name, b.name);
+            for other in &all {
+                for x in &other.bones {
+                    let same = other.cell.name == sk.cell.name;
+                    if x.frame.calls.iter().any(|c| qualified(&other.cell.name, c) == me) { drivers.entry(b.name.as_str()).or_default().push((same, x.name.clone(), true)); }
+                    if x.frame.emits.contains(&b.name) {
+                        drivers.entry(b.name.as_str()).or_default().push((same, x.name.clone(), false));
+                        if !same { outside_emitters.insert(format!("{}.{}", other.cell.name, x.name)); }
+                    }
+                }
+            }
+        }
+        let mut reacting: BTreeSet<String> = sk.bones.iter().filter(|b| !b.frame.entry && drivers.contains_key(b.name.as_str())).map(|b| b.name.clone()).collect();
+        loop {
+            let out_now: Vec<String> = reacting.iter().filter(|n| drivers[n.as_str()].iter().any(|(same, who, call)|
+                if *same { !reacting.contains(who) } else { *call })).cloned().collect();
+            if out_now.is_empty() { break; }
+            for n in out_now { reacting.remove(&n); }
+        }
+        // a ring of signals that call each other and hear nothing from outside reacts to nothing
+        if !reacting.iter().any(|n| drivers[n.as_str()].iter().any(|(same, _, call)| !*same && !*call)) { reacting.clear(); }
         // slots: written by some signal, read by none but their writers
         for section in &sk.cell.sections {
             let Section::Memory(mem) = &section.node else { continue };
@@ -143,6 +173,16 @@ pub fn not_judged(program: &Program, root: &Path) -> Option<NotJudged> {
                 let read = sk.bones.iter().any(|b| b.frame.reads.contains(name))
                     || invariants.iter().any(|t| names(t, name)) || maps.iter().any(|t| names(t, name));
                 if !read { out.writer_only.push(format!("{}.{}", sk.cell.name, name)); }
+                // kept by hand? Every writer is a listener of another cell's
+                // event and nothing inside the cell calls it: the slot is a copy
+                // of what the emitter knows, kept in step by hand. (A slot many
+                // signals write was tried as a second sign and dropped: on a
+                // skeleton of 128 slots it named every log of facts.)
+                if writers.iter().all(|b| reacting.contains(&b.name)) {
+                    let from: BTreeSet<String> = outside_emitters.iter().cloned().collect();
+                    out.kept_by_hand.push(format!("{}.{} — written only by listeners ({}) of what {} emit{}: a copy of what the emitter knows, kept in step by hand — read it there with a query, or declare the slot `held`",
+                        sk.cell.name, name, writers.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", "), from.iter().cloned().collect::<Vec<_>>().join(", "), if from.len() == 1 { "s" } else { "" }));
+                }
             }
         }
     }
@@ -324,6 +364,7 @@ pub fn restrict(n: &NotJudged, sentence_rules: usize, signals: &BTreeSet<String>
         // an event is heard or not by the whole program: said as it is
         unheard: n.unheard.clone(),
         writer_only: n.writer_only.iter().filter(|w| w.split_once('.').is_some_and(|(c, _)| cells.contains(c))).cloned().collect(),
+        kept_by_hand: n.kept_by_hand.iter().filter(|w| w.split_once('.').is_some_and(|(c, _)| cells.contains(c))).cloned().collect(),
         second_paths: n.second_paths.as_ref().map(of),
         stale_held: n.stale_held.as_ref().map(of),
         under_no_law: None,
@@ -353,6 +394,7 @@ pub fn line(n: &NotJudged) -> String {
         count(n.uncalled.len(), "signal nobody calls", "signals nobody calls"),
         count(n.unheard.len(), "event nobody hears", "events nobody hears"),
         count(n.writer_only.len(), "slot read only by its writers", "slots read only by their writers"))
+        + &format!(", {}", count(n.kept_by_hand.len(), "slot that copies what a listener hears", "slots that copy what a listener hears"))
         + &match &n.second_paths { Some(p) => format!(", {}", count(p.len(), "second path", "second paths")), None => ", second paths not computed (no signal says entry)".to_string() }
         + &match &n.stale_held { Some(p) => format!(", {}", count(p.len(), "held state that can go stale", "held states that can go stale")), None => ", held states not computed (no slot says held)".to_string() }
         + &match (&n.under_no_law, n.modules.as_ref().is_some_and(|m| m.chosen)) {
@@ -379,6 +421,7 @@ pub fn json(n: &NotJudged) -> serde_json::Value {
         "signals_nobody_calls": n.uncalled,
         "events_nobody_hears": n.unheard,
         "slots_read_only_by_their_writers": n.writer_only,
+        "slots_that_copy_what_a_listener_hears": n.kept_by_hand,
         "second_paths": n.second_paths,
         "held_states_that_can_go_stale": n.stale_held,
         "signals_under_no_law": n.under_no_law,

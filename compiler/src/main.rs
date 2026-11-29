@@ -559,6 +559,19 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Prove what the law says always holds, for every sequence of calls: one obligation per signal that writes and per rule with an `always`, derived from the locked law and judged by Dafny (RFC 0012). What is not translated is named, never counted as proven
+    Prove {
+        /// The program
+        file: PathBuf,
+        /// The rule to prove (omit: every rule that says what always holds)
+        rule: Option<String>,
+        /// Write the Dafny model in this folder (default: a temporary one)
+        #[arg(long)]
+        emit: Option<PathBuf>,
+        /// Output as JSON (for agents)
+        #[arg(long)]
+        json: bool,
+    },
     /// The command the agent hook runs after an edit: reads the tool call on stdin, checks the program the edited file belongs to
     Hook,
     /// Add a dependency: soma add pkg --git url
@@ -829,6 +842,7 @@ fn main_inner() {
         Commands::Doctor { program: Some(file), json, law, .. } => commands::mirror::cmd_mirror(&file, json, law.as_deref()),
         Commands::Doctor { dir, json, .. } => commands::agent_setup::cmd_doctor(&dir.unwrap_or_else(|| PathBuf::from(".")), json),
         Commands::Hook => commands::agent_setup::cmd_hook(),
+        Commands::Prove { file, rule, emit, json } => commands::prove::cmd_prove(&file, rule.as_deref(), emit.as_ref(), json, &mut registry),
         Commands::Attack { file, rule, depth, out, json } => commands::refute::cmd_attack(&file, rule.as_deref(), depth, out.as_ref(), json, &mut registry),
         Commands::Fingerprint { file, json } => commands::refute::cmd_fingerprint(&file, json, &mut registry),
         Commands::Monitor { file, rule, json } => commands::refute::cmd_monitor(&file, rule.as_deref(), json, &mut registry),
@@ -1045,6 +1059,8 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
     let mut cross_cell: Vec<String> = Vec::new();
     let mut machine_cells: Vec<String> = Vec::new();
     let mut all_temporal = Vec::new();
+    // properties of soma.toml whose states are of two machines: judged by none
+    let mut straddling: Vec<String> = Vec::new();
     let mut total_cells: usize = 0;
 
     // Try to read soma.toml for user-defined properties
@@ -1299,9 +1315,23 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                         let mut states: std::collections::HashSet<&str> = sm.transitions.iter().flat_map(|t| [t.node.from.as_str(), t.node.to.as_str()]).collect();
                         states.insert(sm.initial.as_str());
                         for r in results.iter_mut() {
+                            let mut named: Vec<String> = r.property.split('\'').skip(1).step_by(2).map(str::to_string).collect();
+                            if let (Some(i), Some(j)) = (r.property.find('['), r.property.rfind(']')) {
+                                if i < j { named.extend(r.property[i + 1..j].split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty())); }
+                            }
+                            let outside: Vec<&String> = named.iter().filter(|n| !states.contains(n.as_str())).collect();
+                            // some of its states are of this machine and some are
+                            // not: no machine alone judges it, and a ✓ here would
+                            // read as a proof of a rule between two machines
+                            if !outside.is_empty() && outside.len() < named.len() && !r.property.contains(", assuming ") {
+                                let other = outside.iter().map(|n| format!("'{}'", n)).collect::<Vec<_>>().join(", ");
+                                if !straddling.contains(&r.property) { straddling.push(r.property.clone()); }
+                                if r.passed { r.message = format!("{} is not a state of this machine (vacuously true)", other); }
+                                else { r.message = format!("{} — {} is not a state of this machine: judged here alone, this says nothing of the other machine", r.message, other); }
+                                continue;
+                            }
                             if !(r.passed && r.message.contains("(vacuously true)")) { continue; }
-                            let named: Vec<&str> = r.property.split('\'').skip(1).step_by(2).collect();
-                            if !named.is_empty() && !named.iter().any(|n| states.contains(n)) { r.message = checker::temporal::NOT_THIS_MACHINE.to_string(); }
+                            if !named.is_empty() && outside.len() == named.len() { r.message = checker::temporal::NOT_THIS_MACHINE.to_string(); }
                         }
                     }
                     all_temporal.push((label, results));
@@ -1581,6 +1611,10 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
         eprintln!("Temporal: {} passed, {} failed", passed_temporal, failed_temporal);
 
         if total_cells > 1 {
+            if !straddling.is_empty() {
+                eprintln!("warning: {} propert{} of soma.toml name{} states of two machines ({}): no machine judges {} — nothing is proved. A rule between two machines names their cells: `[verify.before.\"Pay.paid\"] requires = [\"Approval.signed_off\"]`.",
+                    straddling.len(), if straddling.len() == 1 { "y" } else { "ies" }, if straddling.len() == 1 { "s" } else { "" }, straddling.join("; "), if straddling.len() == 1 { "it" } else { "them" });
+            }
             eprintln!("note: state machines are verified per cell. A value crosses a cell boundary by a face contract (`requires` / `ensures` on the signal); a rule between two cells' machines is proven when soma.toml states it — `[verify.before.\"Pay.paid\"] requires = [\"Approval.signed_off\"]` explores the product of the machines.");
         }
     }

@@ -1757,6 +1757,16 @@ impl Interpreter {
             GuardOperand::Param(p) => env.get(p).cloned().ok_or_else(|| RuntimeError::TypeError(format!("`{}` is not a parameter of {}()", p, signal))),
             GuardOperand::Int(n) => Ok(Value::Int(SomaInt::from_i64(*n))),
             GuardOperand::Str(s) => Ok(Value::String(s.clone())),
+            GuardOperand::Sum(terms) => {
+                let mut total = SomaInt::from_i64(0);
+                for (minus, t) in terms {
+                    let Value::Int(n) = self.law_operand(t, env, signal)? else {
+                        return Err(RuntimeError::TypeError("a sum of the law is between Int values".to_string()));
+                    };
+                    total = if *minus { total.sub(n) } else { total.add(n) };
+                }
+                Ok(Value::Int(total))
+            }
             GuardOperand::State { name, cell, param, expr, arg } => {
                 let v = self.law_operand(arg, env, signal)?;
                 let mut inner: Env = FxHashMap::with_capacity_and_hasher(1, Default::default());
@@ -1787,7 +1797,9 @@ impl Interpreter {
                 GuardCond::Not(a) => operands(a, out),
                 GuardCond::And(a, b) | GuardCond::Or(a, b) => { operands(a, out); operands(b, out); }
                 GuardCond::Holds(o) => out.push(o),
-                GuardCond::Cmp(l, _, r) => { out.push(l); out.push(r); }
+                GuardCond::Cmp(l, _, r) => for o in [l, r] {
+                    match o { GuardOperand::Sum(ts) => out.extend(ts.iter().map(|(_, t)| t)), o => out.push(o) }
+                },
             }
         }
         let mut env: Env = FxHashMap::with_capacity_and_hasher(1, Default::default());
@@ -6291,6 +6303,17 @@ impl Interpreter {
                 self.call_signal(&target_cell, name, arg_vals)
                     .map_err(ExecError::Runtime)
             } else {
+                // a state of the law, read from a test: `assert captured("o1") == 500`.
+                // It is read where the skeleton says it lives (its `maps`), as the
+                // derived guards and the monitors read it — no body, no copy of the formula.
+                if arg_vals.len() == 1 && (cell_name.is_empty() || self.is_test_cell(cell_name)) {
+                    let found = self.cells.values().find_map(|c| c.maps.iter().find(|m| &m.node.state == name).map(|m| (c.name.clone(), m.node.param.clone(), m.node.expr.clone())));
+                    if let Some((owner, param, expr)) = found {
+                        let mut inner: Env = FxHashMap::with_capacity_and_hasher(1, Default::default());
+                        inner.insert(param, arg_vals[0].clone());
+                        return self.eval_expr(&expr.node, &mut inner, &owner, name);
+                    }
+                }
                 if forced && !builtins::registry::BUILTINS.iter().any(|b| b.name == name && b.category != "reserved") {
                     return Err(ExecError::Runtime(RuntimeError::TypeError(format!("std.{}(…): the builtin `{}` does not take this call", name, name))));
                 }
