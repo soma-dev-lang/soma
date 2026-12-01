@@ -131,6 +131,9 @@ pub fn cmd_fill(path: &PathBuf, target: &str, body_file: Option<&PathBuf>, rejec
         fail(format!("no body: give it on stdin or with --body-file — `soma fill {} {} < body.txt`", path.display(), target));
     }
     let (program, _) = load(path);
+    // what the program reads: a copy of the flesh kept elsewhere in the
+    // project (an archive) is not its flesh
+    let read_by_program = super::loaded_files();
     let skeletons = frame::build(&program);
     let Some(sk) = skeletons.iter().find(|s| s.cell.name == cell) else {
         if program.cells.iter().any(|c| c.node.name == cell) {
@@ -150,6 +153,23 @@ pub fn cmd_fill(path: &PathBuf, target: &str, body_file: Option<&PathBuf>, rejec
     }
     if private && !whole {
         fail(format!("a helper is written whole, with its parameters and their types: `on {}(a: Int) {{ … }}`", name));
+    }
+    // one fill writes one handler: a helper written after it is handed in by its own fill
+    if whole {
+        let tokens = crate::lexer::Lexer::new(body.trim()).tokenize().unwrap_or_default();
+        let (mut depth, mut heads) = (0i32, Vec::new());
+        for (i, t) in tokens.iter().enumerate() {
+            match t.token {
+                Token::LBrace => depth += 1,
+                Token::RBrace => depth -= 1,
+                Token::On if depth == 0 => heads.extend(tokens.get(i + 1).and_then(|n| match &n.token { Token::Ident(h) | Token::TypeIdent(h) => Some(h.clone()), _ => None })),
+                _ => {}
+            }
+        }
+        if heads.len() > 1 {
+            let others: Vec<String> = heads.iter().filter(|h| h.as_str() != name).map(|h| format!("`soma fill {} {}.{}`", path.display(), cell, h)).collect();
+            fail(format!("the body holds {} handlers: one fill writes one handler — hand each helper in first, by its own fill ({}), then `{}` alone — nothing was written", heads.len(), others.join(", "), target));
+        }
     }
     // the handler, as text
     let handler = if whole {
@@ -192,6 +212,7 @@ pub fn cmd_fill(path: &PathBuf, target: &str, body_file: Option<&PathBuf>, rejec
     };
     let mut files = Vec::new();
     collect_cells(&root, &mut files);
+    files.retain(|f| read_by_program.contains(&std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     let mut blocks: Vec<Flesh> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok().map(|t| flesh_in(f, &t, cell, name))).flatten().collect();
     let chosen = blocks.iter().position(|b| b.handler.is_some()).or(if blocks.is_empty() { None } else { Some(0) });
     let (file, before, after) = match chosen {

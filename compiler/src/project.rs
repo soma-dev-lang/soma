@@ -43,6 +43,15 @@ pub fn root(entry: &Path) -> PathBuf {
     for above in start.ancestors().skip(1).take(6).filter(|d| d.join("soma.toml").is_file()) {
         if found.iter().any(|f| f.starts_with(above) && !f.starts_with(&start)) { return above.to_path_buf(); }
     }
+    // a program reached through a link: no project around the link, so the
+    // project is the one of the file it names — its law and its manifest
+    // were not read, and the guards of the law were gone without a word
+    if entry.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        if let Ok(real) = std::fs::canonicalize(entry) {
+            let there = root(&real);
+            if there.join("soma.toml").is_file() { return there; }
+        }
+    }
     here
 }
 

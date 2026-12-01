@@ -500,6 +500,10 @@ fn import_roots(base_dir: &Path) -> Vec<PathBuf> {
 
 fn canonical(p: &Path) -> PathBuf { fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) }
 
+/// The files the last program loaded is made of: its entry and what its
+/// `use` lines reach (canonical paths).
+pub fn loaded_files() -> std::collections::HashSet<PathBuf> { IMPORTED.with(|s| s.borrow().clone()) }
+
 pub fn resolve_imports(program: &mut ast::Program, base_path: &PathBuf) {
     let base_dir = base_path.parent().unwrap_or(Path::new("."));
     if IMPORT_DEPTH.with(|d| d.get()) == 0 {

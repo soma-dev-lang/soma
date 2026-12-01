@@ -19,7 +19,7 @@ on take(sku, n) {                      // the signal's parameters, WITHOUT types
     items.set(sku, have - n)
     return true
 }
-on _note(id: String, sku: String) {    // a private helper: `_name`, WITH types; optional
+on _note(id: String, sku: String) {    // a private helper: `_name`, WITH types; handed in first, by its own `soma fill`
     log.set(id, sku)
 }
 ```

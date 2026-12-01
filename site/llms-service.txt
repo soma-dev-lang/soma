@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 5.3.0 (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 5.3.1 (twelve defects of the tools met on a second field project; no change of language) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -2483,7 +2483,7 @@ on take(sku, n) {                      // the signal's parameters, WITHOUT types
     items.set(sku, have - n)
     return true
 }
-on _note(id: String, sku: String) {    // a private helper: `_name`, WITH types; optional
+on _note(id: String, sku: String) {    // a private helper: `_name`, WITH types; handed in first, by its own `soma fill`
     log.set(id, sku)
 }
 ```
@@ -2588,6 +2588,14 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 5.3.1: twelve defects of the tools, met on a second field project (a
+trading automaton: 134 rules, about 200 signals, 404 kept traces). No change
+of language. `soma fill` writes only in the flesh the program reads (a copy
+kept in the project was written); a program reached through a symbolic link
+keeps the guards of its law; `xs.push(x)` alone in an arm of a `match` is no
+longer lost; a trace refused at its first step is not an attempt; `soma next`
+replays the kept traces side by side and keeps their verdicts.
 
 Soma 5.3.0: from the field base, whose 56 bodies six agents filled at once.
 A formal reading of the law holds a sum (RFC 0011): `+` and `-` between Int

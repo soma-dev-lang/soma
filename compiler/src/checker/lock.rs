@@ -456,7 +456,9 @@ pub fn check(program: &Program, file: &Path, main_source: &str) -> Vec<String> {
             diffs.push(format!("the `[verify]` tables and the edition of soma.toml are in {} and no longer in soma.toml", LOCK_FILE));
         }
         out.extend(diffs.into_iter()
-            .map(|d| format!("{d}\n  the skeleton is frozen: restore it, or accept the change on purpose with `soma skeleton {} --amend`", lock_path.with_file_name(&held.file).display())));
+            .map(|d| format!("{d}\n  the skeleton is frozen: restore it, or accept the change on purpose with `soma skeleton {} --amend`{}", lock_path.with_file_name(&held.file).display(),
+                // the lock of a folder above: said, with its path — a copy of the program put under its project is held to it
+                if same_dir { String::new() } else { format!("\n  the lock is {}, in a folder above {}: every program under that folder that names its skeletons is held to it — a working copy belongs outside it", lock_path.display(), file.display()) })));
     }
     out
 }

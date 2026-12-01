@@ -195,6 +195,9 @@ fn text(ctx: &Ctx, key: &'static str, line: &[String], stdin: bool) -> Out {
     // a usage error of the command itself (clap: 2; the binary's own: 4)
     out.exit = match code { 0 => 0, 2 | 4 => 2, 3 => 3, _ => 1 };
     out.data = if ctx.json { parse(&stdout).unwrap_or_else(|| json!({"text": all})) } else { json!({}) };
+    // the command answered in JSON: its verdict is the one it gives there,
+    // not the first line of its text (`{`)
+    if let Some(v) = out.data.get("verdict").and_then(|v| v.as_str()).map(|v| v.to_string()) { out.verdict = v; out.blocks.clear(); }
     if let Value::Object(m) = &mut out.data { m.insert("inner_exit".to_string(), json!(code)); }
     out
 }
@@ -371,7 +374,8 @@ fn test(ctx: &Ctx, line: &[String], rest: &[String]) -> Out {
     }
     let passed: Vec<&&Value> = records.iter().filter(|r| r["status"] == "pass").collect();
     let failed: Vec<&&Value> = records.iter().filter(|r| r["status"] == "fail").collect();
-    let mut out = Out::new("test", format!("{}: {} passed, {} failed{}", plural(passed.len() + failed.len(), "assertion", "assertions"), passed.len(), failed.len(), if broken.is_empty() { String::new() } else { format!(", {} did not run", plural(broken.len(), "file", "files")) }));
+    // a file that did not run takes its tests out of the count: said first
+    let mut out = Out::new("test", format!("{}{}: {} passed, {} failed", if broken.is_empty() { String::new() } else { format!("{} did not run, {} tests are not counted — of the rest, ", plural(broken.len(), "file", "files"), if broken.len() == 1 { "its" } else { "their" }) }, plural(passed.len() + failed.len(), "assertion", "assertions"), passed.len(), failed.len()));
     for b in &broken { out.blocks.push(format!("did not run — {}", b)); }
     for r in &failed {
         out.blocks.push(format!("FAIL {} — {}\n  {}{}", r["cell"].as_str().unwrap_or(""), r["rule"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""), r["line"].as_u64().map(|l| format!("  (line {})", l)).unwrap_or_default()));
@@ -723,6 +727,37 @@ fn next_refuter(ctx: &Ctx) -> Out {
             out.data = json!({"kind": "refute", "target": id, "stop": false, "waits_for": Value::Null, "reading": Value::Null});
         }
         None => {
+            // an attempt plays something: a trace the program refuses at its
+            // first step tried nothing (replayed here only, when every rule has a file)
+            let mut names: Vec<String> = ctx.root.as_ref().and_then(|r| std::fs::read_dir(r.join("refutations")).ok()).map(|d| d.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".trace")).collect()).unwrap_or_default();
+            names.sort();
+            // (side by side: each replay is a process of its own that writes nothing)
+            let turn = std::sync::atomic::AtomicUsize::new(0);
+            let found: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+            std::thread::scope(|sc| {
+                for _ in 0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(names.len().max(1)) {
+                    sc.spawn(|| loop {
+                        let i = turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= names.len() { break; }
+                        let shown = format!("refutations/{}", names[i]);
+                        let (o, _, _) = inner(&["refute".to_string(), ctx.file.clone(), "--trace".to_string(), shown.clone(), "--json".to_string()], false);
+                        if let Some(a) = parse(&o) {
+                            if a["verdict"] == "rejected" && a["step"] == 1 { found.lock().unwrap().push((shown, a["error"].as_str().unwrap_or("").to_string())); }
+                        }
+                    });
+                }
+            });
+            let mut refused = found.into_inner().unwrap();
+            refused.sort();
+            if let Some((first, why)) = refused.first() {
+                out.verdict = format!("{} refused at {} first step: nothing was tried — {}", plural(refused.len(), "trace is", "traces are"), if refused.len() == 1 { "its" } else { "their" }, first);
+                out.always.push(format!("  why:     {}", clip(why, 200)));
+                for (t, _) in refused.iter().skip(1).take(9) { out.blocks.push(format!("  {}", t)); }
+                out.next = Next::Run(format!("refute --trace {}", first), "after rewriting it from a state the program accepts".to_string());
+                out.data = json!({"kind": "refute", "target": first, "stop": false, "waits_for": Value::Null, "reading": Value::Null, "refused_at_first_step": refused.iter().map(|(t, _)| t).collect::<Vec<_>>()});
+                return out;
+            }
             out.verdict = format!("complete — {} that say what always holds have an attempt", plural(always.len(), "rule", "rules"));
             out.data = json!({"kind": "complete", "stop": true, "waits_for": Value::Null, "reading": Value::Null});
             out.not_judged = "a rule no trace broke is not proven".to_string();

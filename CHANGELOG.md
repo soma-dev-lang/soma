@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.3.1 — 2026-12-01
+
+Twelve defects of the tools, met on a second field project — a trading automaton: 134 rules, 8 cells, about 200 signals, 4,404 assertions, 404 kept traces. No change of language; no check refuses more.
+
+- **`soma fill` wrote in a copy of the flesh kept in the project** (a defect, grave: three archive files were damaged, and the body announced `✓` was not in the program): it took the first `flesh` of that name under the project folder. It writes only in the files the program loads — its entry and what its `use` lines reach.
+- **A program reached through a symbolic link lost the guards of its law without a word** (a defect, grave: an `assert_fails` on a forbidden act "passed", and a measure of cost was wrong by a factor of 4): with no `soma.toml` beside the link, no law was read. The project of a linked file is now the project of the file it names. *Compatibility:* such a program is now held to its law, as it is when read at its own place.
+- **`xs.push(x)` written alone in an arm of a `match` was lost** (a defect): the arm read it as an expression, which builds a new list. It writes the local list in place, as it does in an `if` or a `for`; its value is still the list. *Compatibility:* a body that relied on the push being lost gives another result.
+- **A memory invariant over the elements of a list could not be evaluated on an empty list** (`invariant due >= 1` on `Map<K, List<Int>>` raised `cannot compare List and Int` and undid the call): it holds on a list with no element.
+- **W0019 on a signal that calls itself**: `the frame says calls f, the body never calls it` when the body does.
+- **`soma refute --json` in a role gave the verdict `"{"`**: the verdict of the envelope is the one the command gives.
+- **`soma law` said a kept trace "no longer refutes" a rule it never refuted**: it says `does not refute it` — the tool does not know what a trace once showed.
+- **A file of tests that did not run was said last, in three words**: in a role, the verdict of `soma test` now starts with it and says that its tests are not counted.
+- **`soma next` of the role `refutateur` counted a trace refused at its first step as an attempt** and answered `complete`: such a trace tried nothing; it is named, with the refusal.
+- **`soma next` took minutes on a project that keeps hundreds of traces** (over 400 s with 404 traces): they are replayed side by side, and what each showed is kept while the program and its laws do not change (70 s the first time, 6 s after, on that project).
+- **E0121 on a copy put under the folder of another project did not say which lock held it**, and advised to amend the wrong file: it names the `skeleton.lock` of the folder above, and says a working copy belongs outside it.
+- **`soma fill` refused a body followed by a helper with a message about braces**: one fill writes one handler; the message now names the fill of each helper, and `soma docs flesh` says a helper is handed in first, by its own fill.
+
+Validation: 1,321 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 7,200 interpreter/native comparisons, 0 divergence; 3,048 `.cell` files of the repository give the same verdict as with 5.3.0.
+
 ## 5.3.0 — 2026-11-29
 
 From the field base — a billing system reduced to its core, whose 56 bodies six agents filled at once on a frozen skeleton — and from five researches on what a rule needs to be judged by something else than a reviewer. One addition to the language (a sum in the law, RFC 0011), one prototype (`soma prove`, RFC 0012), and the defects the agents met.

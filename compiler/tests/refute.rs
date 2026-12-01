@@ -270,7 +270,7 @@ cell test TwoRefunds under "RMB-01" {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("status   monitored"), "{out}");
     assert!(out.contains("TwoRefunds (passes)"), "{out}");
-    assert!(out.contains("double-refund.trace") && out.contains("no longer refutes"), "{out}");
+    assert!(out.contains("double-refund.trace") && out.contains("does not refute it"), "{out}");
 }
 
 /// D5 — the side that contests: a bounded search for a trace that refutes a

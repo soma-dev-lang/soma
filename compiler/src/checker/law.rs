@@ -2192,7 +2192,7 @@ fn rule_block(s: &RuleStatus, laws: &[Law], realizations: &[Realization], full: 
         out.push_str(&format!("             tests    {}\n", shown.join(", ")));
     }
     for (trace, what) in &s.refuted_by { out.push_str(&format!("             REFUTED  by {} — {}\n", trace, what)); }
-    for trace in &s.stale_refutations { out.push_str(&format!("             trace    {} no longer refutes it\n", trace)); }
+    for trace in &s.stale_refutations { out.push_str(&format!("             trace    {} does not refute it\n", trace)); }
     out
 }
 

@@ -15,7 +15,7 @@ import subprocess
 import threading
 
 __all__ = ["load", "Program", "SomaError", "LoadError", "Variant"]
-__version__ = "5.3.0"
+__version__ = "5.3.1"
 
 _INT53 = (1 << 53) - 1
 

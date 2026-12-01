@@ -3309,6 +3309,16 @@ impl Interpreter {
                             if matches!(arm.result.node, Expr::Literal(Literal::Unit)) && !arm.body.is_empty() {
                                 return Ok(last_val);
                             }
+                            // `xs.push(x)` alone in an arm writes the local list in
+                            // place, as it does as a statement of an `if` or a `for`
+                            // (read as an expression it built a new list, and the
+                            // push was lost without a word); its value stays the list
+                            if let Expr::MethodCall { target, method, .. } = &arm.result.node {
+                                if let (Expr::Ident(local), "push" | "set" | "put" | "delete" | "remove") = (&target.node, method.as_str()) {
+                                    let done = self.exec_stmt(&Statement::ExprStmt { expr: arm.result.clone() }, env, cell_name, signal_name)?;
+                                    return Ok(match (done, env.get(local)) { (Value::Unit, Some(l @ Value::List(_))) if method == "push" => l.clone(), (v, _) => v });
+                                }
+                            }
                             self.eval_expr(&arm.result.node, env, cell_name, signal_name)
                         });
                         restore(env, saved);
@@ -5370,6 +5380,10 @@ impl Interpreter {
                         slot_name, show_invariant(inv, slot_name), if op == "delete_cross" { "delete" } else { op }, val, key_str
                     ))));
                 }
+                // an invariant over the elements of a list (`dates >= 1`: the
+                // mask of the comparison, true for every element) holds on a
+                // list with no element — there the comparison has no mask
+                Err(ExecError::Runtime(RuntimeError::TypeError(m))) if matches!(val, Value::List(l) if l.is_empty()) && m.starts_with("cannot compare List and") => {}
                 Err(e) => {
                     let detail = match &e {
                         ExecError::Runtime(re) => re.to_string(),

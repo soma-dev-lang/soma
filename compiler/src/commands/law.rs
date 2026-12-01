@@ -54,7 +54,8 @@ pub fn cmd_law(path: &PathBuf, rule: Option<&str>, todo: bool, lock: bool, json:
         report.questions.retain(|q| q.rules.iter().any(|r| sc.rules.contains(r)) || q.signals.iter().any(|s| sc.has_signal(s)));
         loaded.laws.retain(|x| x.name == sc.law);
     }
-    let program_print = super::refute::fingerprint(path, &program).iter().find(|p| p.kind == "program").map(|p| p.digest.clone()).unwrap_or_default();
+    // (the program AND its laws: a trace is judged by the monitors of the law)
+    let program_print = super::refute::fingerprint(path, &program).iter().map(|p| format!("{}:{}:{}", p.kind, p.name, p.digest)).collect::<Vec<_>>().join("|");
     evidence(path, &root, &mut report, no_run, &program_print);
     let locked = law::against_lock(&loaded, &root);
     if questions && !json {
@@ -183,9 +184,45 @@ fn evidence(path: &PathBuf, root: &std::path::Path, report: &mut law::Report, no
     let mut traces: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "trace")).collect();
     traces.sort();
     let entry = path.strip_prefix(root).unwrap_or(path).display().to_string();
-    for trace in traces {
-        let shown = trace.strip_prefix(root).unwrap_or(&trace).display().to_string();
-        let Some(answer) = ask(root, &["refute", &entry, "--trace", &shown, "--json"]) else { continue };
+    // each replay is a process of its own that writes nothing: they are run
+    // side by side (400 traces one after the other took minutes, and `next` with them)
+    let shown: Vec<String> = traces.iter().map(|t| t.strip_prefix(root).unwrap_or(t).display().to_string()).collect();
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(shown.len().max(1));
+    let traces_path = root.join(".soma_cache").join("law-traces.json");
+    let kept: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&traces_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let keys: Vec<String> = traces.iter().map(|t| {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"law-traces/1");
+        h.update(env!("CARGO_PKG_VERSION").as_bytes());
+        h.update(program_print.as_bytes());
+        h.update(t.display().to_string().as_bytes());
+        h.update(std::fs::read(t).unwrap_or_default());
+        h.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    }).collect();
+    let turn = std::sync::atomic::AtomicUsize::new(0);
+    let answers: Vec<Option<serde_json::Value>> = {
+        let slots: Vec<std::sync::Mutex<Option<serde_json::Value>>> = shown.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|sc| {
+            for _ in 0..workers {
+                sc.spawn(|| loop {
+                    let i = turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= shown.len() { break; }
+                    // what a trace showed of THIS program is kept, as the tests are
+                    let a = kept.get(&keys[i]).cloned().or_else(|| ask(root, &["refute", &entry, "--trace", &shown[i], "--json"]));
+                    *slots[i].lock().unwrap() = a;
+                });
+            }
+        });
+        slots.into_iter().map(|m| m.into_inner().unwrap()).collect()
+    };
+    if keys.iter().any(|k| !kept.contains_key(k)) {
+        let now: serde_json::Map<String, serde_json::Value> = keys.iter().zip(&answers).filter_map(|(k, a)| a.clone().map(|a| (k.clone(), a))).collect();
+        let _ = std::fs::create_dir_all(root.join(".soma_cache"));
+        let _ = std::fs::write(&traces_path, serde_json::Value::Object(now).to_string());
+    }
+    for (shown, answer) in shown.into_iter().zip(answers) {
+        let Some(answer) = answer else { continue };
         match answer["verdict"].as_str() {
             Some("refuted") => {
                 let rule = answer["rule"].as_str().unwrap_or("").to_string();

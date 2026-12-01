@@ -505,6 +505,9 @@ fn wider(skeletons: &[CellSkeleton], sk: &CellSkeleton, b: &Bone, body: &Frame, 
     for c in d.calls.iter().filter(|c| !body.calls.contains(&own_call(cell, c))) {
         // a pure builtin was already reported by the frame's own check
         if !c.contains('.') && !in_face(cell, c) && !frame::effectful_builtin(c) { continue; }
+        // a signal that calls itself: the inferred frame does not keep that
+        // call (it is no other signal's), so nothing here says it is missing
+        if *c == b.name { continue; }
         warn(format!("`{who}`: the frame says `calls {c}`, the body never calls it — narrow the frame"));
     }
     for e in d.emits.iter().filter(|e| !body.emits.contains(*e)) {
