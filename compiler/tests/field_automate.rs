@@ -148,3 +148,15 @@ fn a_copy_held_to_the_lock_of_a_folder_above_is_told_which_lock() {
     assert!(code != 0 && out.contains("E0121"), "{out}");
     assert!(out.contains("skeleton.lock, in a folder above app.cell") && out.contains("a working copy belongs outside it"), "{out}");
 }
+
+#[test]
+fn an_invariant_whose_two_sides_read_the_same_slots_is_told() {
+    let p = shop("same");
+    let (out, _) = soma(&p, &["check", "app.cell"]);
+    assert!(!out.contains("read the same slot"), "{out}");
+    // both states of PAY-03 (`refunded(o) <= captured(o)`) now read `taken`
+    let app = std::fs::read_to_string(p.join("app.cell")).unwrap();
+    std::fs::write(p.join("app.cell"), app.replace("maps refunded(o) = back.get(o) ?? 0", "maps refunded(o) = idiv(taken.get(o) ?? 0, 2)")).unwrap();
+    let (out, _) = soma(&p, &["check", "app.cell"]);
+    assert!(out.contains("warning: the rule \"PAY-03\"") && out.contains("read the same slot (`Shop.taken`)") && out.contains("no trace can refute it"), "{out}");
+}

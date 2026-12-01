@@ -350,6 +350,77 @@ pub fn issues(program: &Program, root: &Path) -> Vec<Issue> {
             }
         }
     }
+    // an invariant of the law whose two sides read the same slots: what it
+    // compares may be equal by definition — then no trace refutes it, and a
+    // body that forgets a write is not seen (found by hand six times on a
+    // field project, each time with every tool green)
+    let manifest = crate::pkg::manifest::Manifest::load(&root.join("soma.toml")).ok();
+    let loaded = crate::checker::law::load(manifest.as_ref(), root);
+    let cells: BTreeSet<&str> = program.cells.iter().map(|c| c.node.name.as_str()).collect();
+    // the slots a state reads through its `maps` — `None`: through a signal, not known here
+    let reads = |state: &str| -> Option<(BTreeSet<String>, Span)> {
+        let (cell, m) = program.cells.iter().find_map(|c| c.node.maps.iter().find(|m| m.node.state == state).map(|m| (&c.node, m)))?;
+        let mut calls = false;
+        crate::checker::desugar::for_each_deep(&m.node.expr.node, &mut |x| match x {
+            Expr::FnCall { name, .. } if all.iter().any(|sk| sk.bones.iter().any(|b| &b.name == name)) => calls = true,
+            Expr::MethodCall { target, .. } if matches!(&target.node, Expr::Ident(n) if cells.contains(n.as_str())) => calls = true,
+            _ => {}
+        });
+        if calls { return None; }
+        let slots = frame::slots_of(cell);
+        // a record read by one field (`counts.get(s).kept`) is that field: two
+        // counters kept in one record are two things written apart
+        let mut fields: std::collections::BTreeMap<String, BTreeSet<String>> = std::collections::BTreeMap::new();
+        crate::checker::desugar::for_each_deep(&m.node.expr.node, &mut |x| {
+            if let Expr::FieldAccess { target, field } = x {
+                if let Expr::MethodCall { target: slot, method, .. } = &target.node {
+                    if let (Expr::Ident(n), "get") = (&slot.node, method.as_str()) { if slots.contains(n) { fields.entry(n.clone()).or_default().insert(field.clone()); } }
+                }
+            }
+        });
+        let mut read: BTreeSet<String> = BTreeSet::new();
+        for n in crate::checker::invariants::deep_idents(&m.node.expr.node).into_iter().filter(|n| slots.contains(n)) {
+            match fields.get(&n) {
+                Some(fs) => read.extend(fs.iter().map(|f| format!("{}.{}.{}", cell.name, n, f))),
+                None => { read.insert(format!("{}.{}", cell.name, n)); }
+            }
+        }
+        Some((read, m.span))
+    };
+    fn comparisons<'c>(c: &'c crate::checker::law::Cond, out: &mut Vec<(&'c crate::checker::law::Operand, &'c crate::checker::law::Operand)>) {
+        use crate::checker::law::Cond;
+        match c {
+            Cond::Not(a) => comparisons(a, out),
+            Cond::And(a, b) | Cond::Or(a, b) => { comparisons(a, out); comparisons(b, out); }
+            Cond::Cmp(l, _, r) => out.push((l, r)),
+            Cond::Holds(..) => {}
+        }
+    }
+    for rule in loaded.laws.iter().flat_map(|l| l.rules.iter()) {
+        let Some(always) = &rule.always else { continue };
+        let mut pairs = Vec::new();
+        comparisons(&always.cond, &mut pairs);
+        for (l, r) in pairs {
+            let side = |o: &crate::checker::law::Operand| -> Option<(BTreeSet<String>, Option<Span>)> {
+                let mut slots = BTreeSet::new();
+                let mut at = None;
+                for leaf in o.leaves() {
+                    if let crate::checker::law::Operand::State(name, _) = leaf {
+                        let (s, span) = reads(name)?;
+                        slots.extend(s);
+                        at.get_or_insert(span);
+                    }
+                }
+                Some((slots, at))
+            };
+            let (Some((left, Some(at))), Some((right, Some(_)))) = (side(l), side(r)) else { continue };
+            if left.is_empty() || left != right { continue; }
+            if out.iter().any(|i: &Issue| i.message.starts_with(&format!("the rule \"{}\" says", rule.id))) { continue; }
+            out.push(Issue { kind: "fidelity", warning: true, span: at,
+                message: format!("the rule \"{}\" says `{}` always holds, and its two sides read the same {} ({}) through their `maps`: what it compares may be equal by definition — then no trace can refute it, and it sees no body that forgets a write. Show a body that makes it false, or state it between two things written apart",
+                    rule.id, always.text, if left.len() == 1 { "slot" } else { "slots" }, left.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ")) });
+        }
+    }
     out
 }
 
