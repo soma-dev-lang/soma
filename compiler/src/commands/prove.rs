@@ -42,12 +42,26 @@ struct World<'a> {
     /// State the frame facts after each write (see `write`).
     frame: bool,
     writes: std::cell::Cell<usize>,
+    /// `Cell.signal` translated as a method, which another signal may call
+    methods: BTreeMap<String, Meth>,
+    /// `Cell.signal` whose frame lets it change nothing -> the Dafny type it
+    /// returns. Called from a body that is translated, one that is not
+    /// itself translated is given EVERY value of its type.
+    quiet: BTreeMap<String, Option<String>>,
+    /// local name -> it holds the value of a `try { call }` (and the call returns one)
+    tries: std::cell::RefCell<BTreeMap<String, bool>>,
+    /// the methods the body being translated calls
+    calls: std::cell::RefCell<BTreeSet<String>>,
+    /// the quiet signals the body being translated gives every value
+    any: std::cell::RefCell<BTreeSet<String>>,
 }
+
+struct Meth { name: String, arity: usize, ret: Option<String>, pre: Option<String> }
 
 fn ident(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
     // a name Dafny keeps for itself
-    if ["var", "method", "function", "class", "this", "old", "result", "in", "map", "set", "seq", "string", "int", "bool", "module", "type", "returns", "ensures", "requires", "reads", "modifies", "assert", "then", "match", "case", "new", "print", "label", "ghost", "lemma", "predicate", "datatype", "forall", "exists", "null", "true", "false", "array", "char", "real", "nat", "object", "iterator", "yield", "trait", "import", "export", "const", "static", "opaque", "break", "continue", "while", "for", "to", "by", "calc", "reveal", "expect", "assume", "modify", "decreases", "invariant", "fresh", "allocated", "unchanged", "least", "greatest", "twostate", "nameonly", "newtype", "refines", "provides", "reveals", "extends", "witness", "inductive", "copredicate", "colemma", "codatatype", "multiset", "imap", "iset", "ORDINAL", "abstract", "at", "begin", "end", "else", "if", "is", "as", "return", "function_", "include", "tuple"].contains(&t.as_str()) {
+    if ["var", "method", "function", "class", "this", "old", "result", "refused", "in", "map", "set", "seq", "string", "int", "bool", "module", "type", "returns", "ensures", "requires", "reads", "modifies", "assert", "then", "match", "case", "new", "print", "label", "ghost", "lemma", "predicate", "datatype", "forall", "exists", "null", "true", "false", "array", "char", "real", "nat", "object", "iterator", "yield", "trait", "import", "export", "const", "static", "opaque", "break", "continue", "while", "for", "to", "by", "calc", "reveal", "expect", "assume", "modify", "decreases", "invariant", "fresh", "allocated", "unchanged", "least", "greatest", "twostate", "nameonly", "newtype", "refines", "provides", "reveals", "extends", "witness", "inductive", "copredicate", "colemma", "codatatype", "multiset", "imap", "iset", "ORDINAL", "abstract", "at", "begin", "end", "else", "if", "is", "as", "return", "function_", "include", "tuple"].contains(&t.as_str()) {
         format!("{}_", t)
     } else { t }
 }
@@ -104,7 +118,8 @@ impl World<'_> {
                 Section::OnSignal(on) => on.signal_name == name,
                 _ => false,
             }));
-            return Err(if is_signal { format!("a call of `{}`, which is not a signal that only reads", who) } else { format!("a call of `{}`, which this translation does not model", name) });
+            return Err(if self.methods.contains_key(&who) { format!("a call of `{}`, which writes, inside an expression (read: `let x = {n}(…)`, `let x = try {{ {n}(…) }}`, `return {n}(…)`, `{n}(…)` alone)", who, n = name) }
+                else if is_signal { format!("a call of `{}`, which is itself not translated", who) } else { format!("a call of `{}`, which this translation does not model", name) });
         }
         let f = format!("q_{}_{}", ident(cell), ident(name));
         Ok(self.apply(&f, args.iter().map(|x| self.expr(&x.node, from)).collect::<R<Vec<_>>>()?))
@@ -129,6 +144,7 @@ impl World<'_> {
             Expr::Literal(Literal::String(s)) => dafny_string(s),
             Expr::Literal(other) => return Err(format!("the literal `{:?}`", other)),
             Expr::Ident(n) => {
+                if self.tries.borrow().contains_key(n) { return Err(format!("`{}`, the result of a `try`, read otherwise than by `.error == ()`, `.error != ()` or `.value`", n)); }
                 if self.slots.get(cell).is_some_and(|m| m.contains_key(n)) { return Err(format!("the slot `{}` read whole", n)); }
                 ident(n)
             }
@@ -149,6 +165,14 @@ impl World<'_> {
                 // `slot.get(k) == ()`: the key is absent
                 for (a, b) in [(left, right), (right, left)] {
                     if matches!(b.node, Expr::Literal(Literal::Unit)) {
+                        // `r.error != ()` on the result of a `try`: the call was refused
+                        if let Expr::FieldAccess { target, field } = &a.node {
+                            if let Expr::Ident(x) = &target.node {
+                                if field == "error" && self.tries.borrow().contains_key(x) {
+                                    return match op { CmpOp::Eq => Ok(format!("!{}_refused", ident(x))), CmpOp::Ne => Ok(format!("{}_refused", ident(x))), _ => Err("an order on `()`".to_string()) };
+                                }
+                            }
+                        }
                         if let Some((f, k)) = self.lookup(&a.node, cell)? {
                             return match op { CmpOp::Eq => Ok(format!("({} !in {})", k, f)), CmpOp::Ne => Ok(format!("({} in {})", k, f)), _ => Err("an order on `()`".to_string()) };
                         }
@@ -165,10 +189,23 @@ impl World<'_> {
                 format!("({} {} {})", self.expr(&left.node, cell)?, o, self.expr(&right.node, cell)?)
             }
             Expr::Not(a) => format!("!({})", self.expr(&a.node, cell)?),
+            Expr::Try(inner) => return Err(match &inner.node {
+                Expr::FnCall { name, .. } if self.methods.contains_key(&format!("{}.{}", cell, name)) => format!("a `try` around a call of `{}.{}`, elsewhere than `let x = try {{ {}(…) }}`", cell, name, name),
+                Expr::FnCall { name, .. } => format!("a `try` around a call of `{}`, which is itself not translated", name),
+                _ => "a `try` around something else than a call of a signal".to_string(),
+            }),
             Expr::Record { type_name, fields } => {
                 if !self.records.contains_key(type_name) { return Err(format!("the record `{}`", type_name)); }
                 let f = fields.iter().map(|(n, v)| Ok(format!("{} := {}", ident(n), self.expr(&v.node, cell)?))).collect::<R<Vec<_>>>()?;
                 format!("{}.{}({})", ident(type_name), ident(type_name), f.join(", "))
+            }
+            Expr::FieldAccess { target, field } if matches!(&target.node, Expr::Ident(x) if self.tries.borrow().contains_key(x)) => {
+                let Expr::Ident(x) = &target.node else { unreachable!() };
+                match (field.as_str(), self.tries.borrow()[x]) {
+                    ("value", true) => format!("{}_value", ident(x)),
+                    ("value", false) => return Err(format!("`{}.value`, of a call whose skeleton gives no simple type", x)),
+                    _ => return Err(format!("`{}.{}` on the result of a `try`", x, field)),
+                }
             }
             Expr::FieldAccess { target, field } => format!("({}).{}", self.expr(&target.node, cell)?, ident(field)),
             Expr::IfExpr { condition, then_body, then_result, else_body, else_result } if then_body.is_empty() && else_body.is_empty() =>
@@ -242,23 +279,135 @@ impl World<'_> {
             let Some(fields) = self.takes.get(st) else { continue };
             if !fields.iter().any(|f| f == field) || !map_of.starts_with(&format!("map<{},", key_ty)) { continue; }
             let before: Vec<String> = fields.iter().map(|f| if f == field { format!("prev_{}", n) } else { f.clone() }).collect();
+            // what the state read at the key written, before the write: named, so that the
+            // solver has the term the rule of before speaks of (a definition, no claim)
+            out.push_str(&format!("{}ghost var was_{}_{} := {}({}, key_{});\n", pad, n, st, st, before.join(", "), n));
             out.push_str(&format!("{}assert forall x_{n}: {} :: x_{n} != key_{n} ==> {}({}, x_{n}) == {}({}, x_{n});  // frame: the write leaves the other keys alone
 ",
                 pad, key_ty, st, fields.join(", "), st, before.join(", "), n = n));
         }
     }
 
+    fn fresh(&self) -> usize { let n = self.writes.get(); self.writes.set(n + 1); n }
+
+    /// `e` with each call of a quiet signal that is not translated replaced
+    /// by a value of which nothing is known (`var any: T := *`): what is
+    /// proved is proved for every value the signal may give. It changes
+    /// nothing (its frame), so the place of the call does not matter; its
+    /// arguments are still read, and must be translated.
+    fn lifted(&self, e: &ast::Spanned<Expr>, cell: &str, pad: &str, out: &mut String) -> R<ast::Spanned<Expr>> {
+        let mut e = e.clone();
+        self.lift(&mut e, cell, pad, out)?;
+        Ok(e)
+    }
+
+    fn lift(&self, e: &mut ast::Spanned<Expr>, cell: &str, pad: &str, out: &mut String) -> R<()> {
+        match &mut e.node {
+            Expr::FnCall { name, args } => {
+                for a in args.iter_mut() { self.lift(a, cell, pad, out)?; }
+                let who = format!("{}.{}", cell, name);
+                if self.queries.contains(&who) || self.methods.contains_key(&who) { return Ok(()); }
+                let Some(t) = self.quiet.get(&who) else { return Ok(()) };
+                let Some(t) = t else { return Err(format!("the value of a call of `{}`, whose skeleton gives no simple type", who)) };
+                for a in args.iter() { self.expr(&a.node, cell)?; }
+                let n = self.fresh();
+                out.push_str(&format!("{}var any_{}: {} := *;  // {}: not translated, its frame lets it change nothing — every value\n", pad, n, t, who));
+                self.any.borrow_mut().insert(who);
+                e.node = Expr::Ident(format!("any_{}", n));
+            }
+            Expr::BinaryOp { left, op, right } if !matches!(op, ast::BinOp::And | ast::BinOp::Or) => { self.lift(left, cell, pad, out)?; self.lift(right, cell, pad, out)?; }
+            Expr::CmpOp { left, right, .. } => { self.lift(left, cell, pad, out)?; self.lift(right, cell, pad, out)?; }
+            Expr::Not(a) => self.lift(a, cell, pad, out)?,
+            Expr::FieldAccess { target, .. } => self.lift(target, cell, pad, out)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The method a whole expression calls: `f(…)` with `f` a signal that is translated and writes.
+    fn method_of<'e>(&self, e: &'e Expr, cell: &str) -> Option<(String, &'e [ast::Spanned<Expr>])> {
+        let Expr::FnCall { name, args } = e else { return None };
+        let who = format!("{}.{}", cell, name);
+        self.methods.contains_key(&who).then_some((who, args.as_slice()))
+    }
+
+    /// A call of a signal that writes. Its arguments are read first. Called
+    /// where its derived guards or its contract do not hold, it is refused
+    /// and writes nothing; it may refuse inside too, and then it has put
+    /// back what it wrote (its `ensures refused ==> …`, proved). Outside a
+    /// `try` a refusal stops the caller, which puts back what IT wrote;
+    /// under `let x = try { … }` the caller goes on and reads `x.error`.
+    /// Of what the call did when it was not refused, the caller knows what
+    /// the callee's obligations say — the rules hold — and nothing else;
+    /// and it must itself prove that the rules hold where it calls.
+    fn invoke(&self, who: &str, args: &[ast::Spanned<Expr>], cell: &str, back: &str, pad: &str, tried: Option<&str>, out: &mut String) -> R<Option<String>> {
+        let m = &self.methods[who];
+        if args.len() != m.arity { return Err(format!("a call of `{}` with {} argument(s)", who, args.len())); }
+        let n = self.fresh();
+        let mut names = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let a = self.lifted(a, cell, pad, out)?;
+            out.push_str(&format!("{}var arg_{}_{} := {};\n", pad, n, i, self.expr(&a.node, cell)?));
+            names.push(format!("arg_{}_{}", n, i));
+        }
+        self.calls.borrow_mut().insert(who.to_string());
+        let pre = m.pre.as_ref().map(|p| self.apply(p, names.clone()));
+        match tried {
+            None => {
+                if let Some(p) = pre { out.push_str(&format!("{}if !{} {{ {} return; }}  // {} is refused where its guards and its contract do not hold: the caller stops, nothing is written\n", pad, p, back, who)); }
+                out.push_str(&format!("{}var refused_{}: bool;\n", pad, n));
+                if let Some(t) = &m.ret { out.push_str(&format!("{}var call_{}: {};\n{}call_{}, refused_{} := {}({});\n", pad, n, t, pad, n, n, m.name, names.join(", "))); }
+                else { out.push_str(&format!("{}refused_{} := {}({});\n", pad, n, m.name, names.join(", "))); }
+                out.push_str(&format!("{}if refused_{} {{ {} return; }}  // refused inside: the caller stops too\n", pad, n, back));
+                Ok(m.ret.as_ref().map(|_| format!("call_{}", n)))
+            }
+            Some(x) => {
+                let x = ident(x);
+                out.push_str(&format!("{}var {}_refused: bool := false;\n", pad, x));
+                let call = match &m.ret {
+                    Some(t) => { out.push_str(&format!("{}var {}_value: {};\n", pad, x, t)); format!("{x}_value, {x}_refused := {}({});", m.name, names.join(", "), x = x) }
+                    None => format!("{}_refused := {}({});", x, m.name, names.join(", ")),
+                };
+                match pre {
+                    Some(p) => out.push_str(&format!("{}if !{} {{ {}_refused := true; }} else {{ {} }}  // `try`: a refusal is read, the caller goes on\n", pad, p, x, call)),
+                    None => out.push_str(&format!("{}{}  // `try`: a refusal is read, the caller goes on\n", pad, call)),
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// The value of a statement: a call of a method, or an expression.
+    fn value(&self, value: &ast::Spanned<Expr>, cell: &str, back: &str, pad: &str, out: &mut String) -> R<String> {
+        if let Some((who, args)) = self.method_of(&value.node, cell) {
+            return self.invoke(&who, args, cell, back, pad, None, out)?.ok_or_else(|| format!("the value of a call of `{}`, whose skeleton gives no simple type", who));
+        }
+        let v = self.lifted(value, cell, pad, out)?;
+        self.expr(&v.node, cell)
+    }
+
     fn body(&self, stmts: &[ast::Spanned<Statement>], cell: &str, back: &str, has_result: bool, pad: &str, out: &mut String) -> R<()> {
         for s in stmts {
             match &s.node {
-                Statement::Let { name, value } => out.push_str(&format!("{}var {} := {};\n", pad, ident(name), self.expr(&value.node, cell)?)),
-                Statement::Assign { name, value } => out.push_str(&format!("{}{} := {};\n", pad, ident(name), self.expr(&value.node, cell)?)),
+                Statement::Let { name, value } if matches!(&value.node, Expr::Try(inner) if self.method_of(&inner.node, cell).is_some()) => {
+                    let Expr::Try(inner) = &value.node else { unreachable!() };
+                    let (who, args) = self.method_of(&inner.node, cell).unwrap();
+                    if self.tries.borrow().contains_key(name) { return Err(format!("`{}` bound twice to a `try`", name)); }
+                    self.invoke(&who, args, cell, back, pad, Some(name), out)?;
+                    self.tries.borrow_mut().insert(name.clone(), self.methods[&who].ret.is_some());
+                }
+                Statement::Let { name, value } => { let v = self.value(value, cell, back, pad, out)?; out.push_str(&format!("{}var {} := {};\n", pad, ident(name), v)) }
+                Statement::Assign { name, value } => { let v = self.value(value, cell, back, pad, out)?; out.push_str(&format!("{}{} := {};\n", pad, ident(name), v)) }
                 Statement::Return { value } => {
-                    if has_result && !matches!(value.node, Expr::Literal(Literal::Unit)) { out.push_str(&format!("{}result := {};\n", pad, self.expr(&value.node, cell)?)); }
+                    if let Some((who, args)) = self.method_of(&value.node, cell) {
+                        let v = self.invoke(&who, args, cell, back, pad, None, out)?;
+                        if has_result { out.push_str(&format!("{}result := {};\n", pad, v.ok_or_else(|| format!("the value of a call of `{}`, whose skeleton gives no simple type", who))?)); }
+                    } else if has_result && !matches!(value.node, Expr::Literal(Literal::Unit)) { let v = self.value(value, cell, back, pad, out)?; out.push_str(&format!("{}result := {};\n", pad, v)); }
                     out.push_str(&format!("{}return;\n", pad));
                 }
                 Statement::If { condition, then_body, else_body } => {
-                    out.push_str(&format!("{}if {} {{\n", pad, self.expr(&condition.node, cell)?));
+                    let c = self.lifted(condition, cell, pad, out)?;
+                    out.push_str(&format!("{}if {} {{\n", pad, self.expr(&c.node, cell)?));
                     self.body(then_body, cell, back, has_result, &format!("{}  ", pad), out)?;
                     if else_body.is_empty() { out.push_str(&format!("{}}}\n", pad)); } else {
                         out.push_str(&format!("{}}} else {{\n", pad));
@@ -276,6 +425,10 @@ impl World<'_> {
                         ("delete" | "remove", 1) => out.push_str(&format!("{}{f} := {f} - {{{}}};\n", pad, self.expr(&args[0].node, cell)?, f = slot.field)),
                         _ => return Err(format!("`{}.{}()` on a slot", target, method)),
                     }
+                }
+                Statement::ExprStmt { expr } if self.method_of(&expr.node, cell).is_some() => {
+                    let (who, args) = self.method_of(&expr.node, cell).unwrap();
+                    self.invoke(&who, args, cell, back, pad, None, out)?;
                 }
                 Statement::ExprStmt { expr } => match &expr.node {
                     Expr::MethodCall { target, method, args } if matches!(&target.node, Expr::Ident(t) if self.slots.get(cell).is_some_and(|m| m.contains_key(t))) => {
@@ -324,6 +477,19 @@ fn writes(stmts: &[ast::Spanned<Statement>]) -> bool {
 
 pub struct Obligation { pub signal: String, pub rule: String, pub line: usize }
 
+/// A signal translated as a method: where it is in the model, and what its proof leans on.
+pub struct Method {
+    pub signal: String,
+    /// its lines in the model, first and last
+    pub span: (usize, usize),
+    /// the line of `ensures refused ==> nothing is written`, which its callers lean on
+    pub refusal: usize,
+    /// the signals it calls as methods: its proof takes their obligations as given
+    pub calls: BTreeSet<String>,
+    /// the signals it calls that are not translated and change nothing: given every value
+    pub any: BTreeSet<String>,
+}
+
 pub struct Model {
     pub text: String,
     pub obligations: Vec<Obligation>,
@@ -340,12 +506,14 @@ pub struct Model {
     /// every rule and owes no proof. An absence of obligation, which is not
     /// an obligation left unjudged.
     pub inert: BTreeSet<String>,
+    pub methods: Vec<Method>,
 }
 
 /// The Dafny model of the program and of what its law says always holds.
 pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool) -> Model {
     let mut w = World { program, slots: BTreeMap::new(), machines: BTreeMap::new(), queries: BTreeSet::new(), records: BTreeMap::new(),
-        touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new(), state_key: BTreeMap::new(), frame, writes: Default::default() };
+        touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new(), state_key: BTreeMap::new(), frame, writes: Default::default(),
+        methods: BTreeMap::new(), quiet: BTreeMap::new(), tries: Default::default(), calls: Default::default(), any: Default::default() };
     let cells: Vec<&ast::CellDef> = program.cells.iter().map(|c| &c.node).filter(|c| c.kind != ast::CellKind::Test).collect();
     let mut left_out: Vec<(String, String)> = Vec::new();
     // record types: one variant, simple fields
@@ -461,7 +629,8 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         if next.is_empty() { break; }
         pending = next;
     }
-    for (who, e) in why { left_out.push((who, e)); }
+    // one that is not a function — it calls a signal that writes — is tried as a method below
+    drop(why);
     // the states of the law, where the skeleton says they live
     let state_decl = |name: &str| laws.iter().flat_map(|l| l.states.iter()).find(|s| s.name == name);
     let entity_ty = |entity: &str| -> String {
@@ -511,60 +680,10 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         }
     }
     out.push_str(&class);
-    // the signals that write: one method each, one `ensures` per rule
-    let mut obligations = Vec::new();
-    let back = all_fields.iter().map(|f| format!("{f} := before_{f};", f = f)).collect::<Vec<_>>().join(" ");
-    for s in &sigs {
-        let who = format!("{}.{}", s.cell, s.decl.name);
-        if w.queries.contains(&who) || left_out.iter().any(|(n, _)| n == &who) { continue; }
-        let made = (|| -> R<(String, Vec<(String, usize)>)> {
-            let params = s.decl.params.iter().map(|p| Ok(format!("{}: {}", ident(&p.name), w.ty(&p.ty.node)?))).collect::<R<Vec<_>>>()?;
-            let ret = match &s.decl.return_type { Some(t) => w.ty(&t.node).ok().filter(|t| ["int", "string", "bool"].contains(&t.as_str())), None => None };
-            let mut t = format!("  method {}_{}({}){}\n", ident(s.cell), ident(&s.decl.name), params.join(", "), ret.as_ref().map(|r| format!(" returns (result: {})", r)).unwrap_or_default());
-            for r in &s.decl.requires { t.push_str(&format!("    requires {}  // its contract\n", w.expr(&r.node, s.cell)?)); }
-            for g in &s.guards { t.push_str(&format!("    requires {}  // {}: {}\n", w.guard(&g.cond)?, g.rule, g.shown)); }
-            for (_, p) in &invs { t.push_str(&format!("    requires {}\n", p)); }
-            t.push_str("    modifies this\n");
-            let mut ens = Vec::new();
-            for (rule, p) in &invs {
-                ens.push((rule.clone(), t.lines().count() + 1));
-                t.push_str(&format!("    ensures {}\n", p));
-            }
-            t.push_str("  {\n");
-            for f in &all_fields { t.push_str(&format!("    var before_{f} := {f};\n", f = f)); }
-            // what a refusal returns is never read: any value
-            match ret.as_deref() { Some("int") => t.push_str("    result := 0;\n"), Some("string") => t.push_str("    result := \"\";\n"), Some("bool") => t.push_str("    result := false;\n"), _ => {} }
-            let mut body = String::new();
-            w.body(&s.on.body, s.cell, &back, ret.is_some(), "    ", &mut body)?;
-            // the hints of the agent go before every way out
-            if let Some(h) = hints.get(&who) {
-                let h: String = h.lines().map(|l| format!("    {}\n", l.trim())).collect();
-                body = body.replace("    return;\n", &format!("{}    return;\n", h));
-                if !body.trim_end().ends_with("return;") { body.push_str(&h); }
-            }
-            t.push_str(&body);
-            t.push_str("  }\n\n");
-            Ok((t, ens))
-        })();
-        match made {
-            Ok((t, ens)) => {
-                let base = out.lines().count();
-                for (rule, line) in ens { obligations.push(Obligation { signal: who.clone(), rule, line: base + line }); }
-                out.push_str(&t);
-            }
-            Err(e) => left_out.push((who, e)),
-        }
-    }
-    out.push_str("}\n");
-    for (slot, why) in untyped {
-        // a slot left out makes every signal that touches it fail to translate: said once, here
-        left_out.push((format!("slot {}", slot), why));
-    }
-    // What was left out and may change a state: one unknown per rule. A
-    // frame is what `check` holds the body to, so a signal whose frame
-    // writes, moves and emits nothing, and calls only signals of that kind,
-    // changes nothing whatever its body says; an open frame (a plain cell)
-    // promises nothing.
+    // What a frame promises, whatever the body says (`check` holds the body
+    // to it): a signal whose frame writes, moves and emits nothing, and
+    // calls only signals of that kind, changes nothing. An open frame (a
+    // plain cell) promises nothing.
     let decl_of = |who: &str| cells.iter().find_map(|c| c.sections.iter().find_map(|x| match &x.node {
         Section::Face(face) => face.declarations.iter().find_map(|d| match &d.node {
             ast::FaceDecl::Signal(decl) if format!("{}.{}", c.name, decl.name) == who => Some((c.name.clone(), decl)),
@@ -572,30 +691,128 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         }),
         _ => None,
     }));
-    let mut inert: BTreeSet<String> = BTreeSet::new();
+    let declared: Vec<String> = cells.iter().flat_map(|c| c.sections.iter().filter_map(|x| match &x.node { Section::Face(face) => Some(face), _ => None })
+        .flat_map(|face| face.declarations.iter().filter_map(|d| match &d.node { ast::FaceDecl::Signal(decl) => Some(format!("{}.{}", c.name, decl.name)), _ => None })).collect::<Vec<_>>()).collect();
+    let mut quiet: BTreeSet<String> = BTreeSet::new();
     loop {
         let mut grew = false;
-        for (who, _) in &left_out {
-            if inert.contains(who) { continue; }
+        for who in &declared {
+            if quiet.contains(who) { continue; }
             let Some((cell, decl)) = decl_of(who) else { continue };
             let Some(f) = &decl.frame else { continue };
-            let quiet = f.writes.is_empty() && f.moves.is_empty() && f.emits.is_empty() && f.calls.iter().all(|c| {
+            let is_quiet = f.writes.is_empty() && f.moves.is_empty() && f.emits.is_empty() && f.calls.iter().all(|c| {
                 let callee = if c.contains('.') { c.clone() } else { format!("{}.{}", cell, c) };
                 // a builtin (it reaches no slot and no machine: those are the frame's `writes` and
                 // `moves`), a signal that only reads, or one already known to change nothing. A
                 // signal of another cell that is not found here (`Other.f`) is not known to be quiet.
-                (decl_of(&callee).is_none() && !c.contains('.')) || w.queries.contains(&callee) || inert.contains(&callee)
+                (decl_of(&callee).is_none() && !c.contains('.')) || w.queries.contains(&callee) || quiet.contains(&callee)
             });
-            if quiet { inert.insert(who.clone()); grew = true; }
+            if is_quiet { quiet.insert(who.clone()); grew = true; }
         }
         if !grew { break; }
     }
+    for who in &quiet {
+        let Some((_, decl)) = decl_of(who) else { continue };
+        let ret = decl.return_type.as_ref().and_then(|t| w.ty(&t.node).ok()).filter(|t| ["int", "string", "bool"].contains(&t.as_str()));
+        w.quiet.insert(who.clone(), ret);
+    }
+    // the signals that write: one method each, one `ensures` per rule. One
+    // that calls another waits for it: a call is read only of a signal that
+    // is itself translated, so a round goes on while it translates one more.
+    let back = all_fields.iter().map(|f| format!("{f} := before_{f};", f = f)).chain(["refused := true;".to_string()]).collect::<Vec<_>>().join(" ");
+    let unchanged = if all_fields.is_empty() { "true".to_string() } else { all_fields.iter().map(|f| format!("{f} == old({f})", f = f)).collect::<Vec<_>>().join(" && ") };
+    struct Made { text: String, ens: Vec<(String, usize)>, refusal: usize, calls: BTreeSet<String>, any: BTreeSet<String>, pre: String }
+    let mut made_of: BTreeMap<String, Made> = BTreeMap::new();
+    let mut failed: BTreeMap<String, String> = BTreeMap::new();
+    loop {
+        let mut grew = false;
+        for s in &sigs {
+            let who = format!("{}.{}", s.cell, s.decl.name);
+            if w.queries.contains(&who) || left_out.iter().any(|(n, _)| n == &who) || made_of.contains_key(&who) { continue; }
+            w.tries.borrow_mut().clear();
+            w.calls.borrow_mut().clear();
+            w.any.borrow_mut().clear();
+            let name = format!("{}_{}", ident(s.cell), ident(&s.decl.name));
+            let made = (|| -> R<(Made, Meth, Vec<String>)> {
+                let params = s.decl.params.iter().map(|p| Ok(format!("{}: {}", ident(&p.name), w.ty(&p.ty.node)?))).collect::<R<Vec<_>>>()?;
+                let ret = match &s.decl.return_type { Some(t) => w.ty(&t.node).ok().filter(|t| ["int", "string", "bool"].contains(&t.as_str())), None => None };
+                let mut t = format!("  method {}({}) returns ({}refused: bool)\n", name, params.join(", "), ret.as_ref().map(|r| format!("result: {}, ", r)).unwrap_or_default());
+                // where the signal is refused before its body: its contract and the guards derived
+                // from the law. One predicate, for the signals that call this one.
+                w.touched.borrow_mut().clear();
+                let mut conds = Vec::new();
+                for r in &s.decl.requires { let c = w.expr(&r.node, s.cell)?; t.push_str(&format!("    requires {}  // its contract\n", c)); conds.push(c); }
+                for g in &s.guards { let c = w.guard(&g.cond)?; t.push_str(&format!("    requires {}  // {}: {}\n", c, g.rule, g.shown)); conds.push(c); }
+                let pre_fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
+                let pre = if conds.is_empty() { String::new() } else {
+                    format!("  static predicate Pre_{}({}) {{ {} }}\n\n", name, w.params_of(&pre_fields).into_iter().chain(params.iter().cloned()).collect::<Vec<_>>().join(", "), conds.join(" && "))
+                };
+                for (_, p) in &invs { t.push_str(&format!("    requires {}\n", p)); }
+                t.push_str("    modifies this\n");
+                let mut ens = Vec::new();
+                for (rule, p) in &invs {
+                    ens.push((rule.clone(), t.lines().count() + 1));
+                    t.push_str(&format!("    ensures {}\n", p));
+                }
+                let refusal = t.lines().count() + 1;
+                t.push_str(&format!("    ensures refused ==> ({})  // a refusal writes nothing: what a caller under `try` leans on\n", unchanged));
+                t.push_str("  {\n");
+                for f in &all_fields { t.push_str(&format!("    var before_{f} := {f};\n", f = f)); }
+                t.push_str("    refused := false;\n");
+                // what a refusal returns is never read: any value
+                match ret.as_deref() { Some("int") => t.push_str("    result := 0;\n"), Some("string") => t.push_str("    result := \"\";\n"), Some("bool") => t.push_str("    result := false;\n"), _ => {} }
+                let mut body = String::new();
+                w.body(&s.on.body, s.cell, &back, ret.is_some(), "    ", &mut body)?;
+                // the hints of the agent go before every way out
+                if let Some(h) = hints.get(&who) {
+                    let h: String = h.lines().map(|l| format!("    {}\n", l.trim())).collect();
+                    body = body.replace("    return;\n", &format!("{}    return;\n", h));
+                    if !body.trim_end().ends_with("return;") { body.push_str(&h); }
+                }
+                t.push_str(&body);
+                t.push_str("  }\n\n");
+                let meth = Meth { name: name.clone(), arity: params.len(), ret, pre: (!pre.is_empty()).then(|| format!("Pre_{}", name)) };
+                Ok((Made { text: t, ens, refusal, calls: w.calls.borrow().clone(), any: w.any.borrow().clone(), pre }, meth, pre_fields))
+            })();
+            match made {
+                Ok((m, meth, pre_fields)) => {
+                    if let Some(p) = &meth.pre { w.takes.insert(p.clone(), pre_fields); }
+                    w.methods.insert(who.clone(), meth);
+                    made_of.insert(who.clone(), m);
+                    failed.remove(&who);
+                    grew = true;
+                }
+                Err(e) => { failed.insert(who, e); }
+            }
+        }
+        if !grew { break; }
+    }
+    let mut obligations = Vec::new();
+    let mut methods = Vec::new();
+    for s in &sigs {
+        let who = format!("{}.{}", s.cell, s.decl.name);
+        if let Some(m) = made_of.remove(&who) {
+            out.push_str(&m.pre);
+            let base = out.lines().count();
+            for (rule, line) in m.ens { obligations.push(Obligation { signal: who.clone(), rule, line: base + line }); }
+            methods.push(Method { signal: who.clone(), span: (base + 1, base + m.text.lines().count()), refusal: base + m.refusal, calls: m.calls, any: m.any });
+            out.push_str(&m.text);
+        } else if let Some(e) = failed.remove(&who) { left_out.push((who, e)); }
+    }
+    out.push_str("}\n");
+    for (slot, why) in untyped {
+        // a slot left out makes every signal that touches it fail to translate: said once, here
+        left_out.push((format!("slot {}", slot), why));
+    }
+    // What was left out and may change a state: one unknown per rule. What
+    // was left out and is quiet owes none.
+    let inert: BTreeSet<String> = left_out.iter().map(|(who, _)| who.clone()).filter(|who| quiet.contains(who)).collect();
     let mut unknown: Vec<(String, String, String)> = Vec::new();
     for (who, why) in &left_out {
         if decl_of(who).is_none() || inert.contains(who) { continue; }
         for (rule, _) in &invs { unknown.push((who.clone(), rule.clone(), why.clone())); }
     }
-    Model { text: out, obligations, left_out, rules_left_out, unknown, inert }
+    Model { text: out, obligations, left_out, rules_left_out, unknown, inert, methods }
 }
 
 fn hints_of(root: &std::path::Path) -> BTreeMap<String, String> {
@@ -608,6 +825,58 @@ fn hints_of(root: &std::path::Path) -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+/// What Dafny answered, obligation by obligation: (signal, rule) -> why it
+/// is not proved ("" when it is its own `ensures` that failed), and the
+/// errors that belong to no signal. An error inside a method that is not
+/// the `ensures` of a rule — a call made where the rules are not proved to
+/// hold, a frame fact, a hint, a time limit, the `ensures` of a refusal —
+/// leaves the solver assuming what it did not prove from there on: every
+/// obligation of that signal is then not proved. And a signal leans on the
+/// obligations of those it calls: not proved if one of theirs is not.
+fn read_answer(m: &Model, raw: &str) -> (BTreeMap<(String, String), String>, usize, usize) {
+    let line_of = |l: &str| l.split('(').nth(1).and_then(|x| x.split(',').next()).and_then(|x| x.parse::<usize>().ok());
+    let mut failed: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut spoiled: BTreeMap<String, String> = BTreeMap::new();
+    let mut loose = 0;
+    let lines: Vec<&str> = raw.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.contains(": Error") { continue; }
+        let at = line_of(l);
+        let inside = at.and_then(|n| m.methods.iter().find(|x| x.span.0 <= n && n <= x.span.1));
+        if l.contains("postcondition could not be proved") {
+            // the `ensures` it names: `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
+            let named = lines[i + 1..].iter().take_while(|x| !x.contains(": Error")).find(|x| x.contains("Related location") && x.contains("postcondition")).and_then(|x| line_of(x));
+            if let Some(o) = named.and_then(|n| m.obligations.iter().find(|o| o.line == n)) { failed.entry((o.signal.clone(), o.rule.clone())).or_default(); continue; }
+            if let Some(x) = named.and_then(|n| m.methods.iter().find(|x| x.refusal == n)) { spoiled.entry(x.signal.clone()).or_insert_with(|| "it is not proved that its refusal writes nothing".to_string()); continue; }
+        }
+        match inside {
+            Some(x) => { spoiled.entry(x.signal.clone()).or_insert_with(|| {
+                let what = l.split(": Error: ").nth(1).unwrap_or("").trim();
+                format!("inside its body, line {} of the model: {}", at.unwrap_or(0), what)
+            }); }
+            None => loose += 1,
+        }
+    }
+    // the signals that fail by themselves, before those that lean on them
+    let direct = m.methods.iter().filter(|x| spoiled.contains_key(&x.signal) || failed.keys().any(|(s, _)| s == &x.signal)).count();
+    loop {
+        let mut grew = false;
+        for x in &m.methods {
+            if spoiled.contains_key(&x.signal) { continue; }
+            let bad = x.calls.iter().find(|c| spoiled.contains_key(*c) || failed.keys().any(|(s, _)| &s == c));
+            if let Some(c) = bad { spoiled.insert(x.signal.clone(), format!("it calls `{}`, which is not proved to keep the rules", c)); grew = true; }
+        }
+        if !grew { break; }
+    }
+    for o in &m.obligations {
+        if let Some(why) = spoiled.get(&o.signal) {
+            let e = failed.entry((o.signal.clone(), o.rule.clone())).or_default();
+            if e.is_empty() { *e = why.clone(); }
+        }
+    }
+    (failed, loose, direct)
 }
 
 /// `soma prove app.cell ["RULE"] [--emit DIR] [--json]`
@@ -642,49 +911,55 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
     if let Err(e) = std::fs::create_dir_all(&dir) { stop(format!("cannot write {}: {}", dir.display(), e)); }
     let file = dir.join("Program.dfy");
     // the judge
-    let judge = |m: &Model| -> (bool, BTreeSet<usize>, String) {
+    let judge = |m: &Model| -> (bool, String) {
         if let Err(e) = std::fs::write(&file, &m.text) { stop(format!("cannot write {}: {}", file.display(), e)); }
         match std::process::Command::new("dafny").args(["verify", "--verification-time-limit", "30"]).arg(&file).output() {
-            Err(_) => (false, BTreeSet::new(), String::new()),
+            Err(_) => (false, String::new()),
             Ok(o) => {
                 let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                let mut lines = BTreeSet::new();
-                // `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
-                for l in text.lines().filter(|l| l.contains("Related location") && l.contains("postcondition")) {
-                    if let Some(n) = l.split('(').nth(1).and_then(|x| x.split(',').next()).and_then(|x| x.parse::<usize>().ok()) { lines.insert(n); }
-                }
                 if !text.contains("Dafny program verifier finished") { stop(format!("dafny did not read the model ({}):\n{}", file.display(), text.lines().take(12).collect::<Vec<_>>().join("\n"))); }
-                (true, lines, text)
+                (true, text)
             }
         }
     };
-    let others = |raw: &str| raw.lines().filter(|l| l.contains(": Error")).filter(|l| !l.contains("postcondition could not be proved")).count();
     let mut m = model(&program, &loaded.laws, &monitors, &hints, false);
-    let (judged, mut failed_lines, mut raw) = judge(&m);
+    let (judged, raw) = judge(&m);
+    let (mut failed, mut other_errors, direct) = read_answer(&m, &raw);
     // An obligation the solver did not carry over a write: asked again with
     // the frame facts stated after each write. They are asserted, never
-    // assumed, so the second answer is kept only if Dafny proves every one
-    // of them and no obligation is lost; else the first answer stands.
+    // assumed: one that is not proved fails the obligations of its signal.
+    // The second answer is kept only if it loses nothing and proves more.
     let mut framed = false;
-    if judged && !failed_lines.is_empty() {
+    if judged && !failed.is_empty() {
         let m2 = model(&program, &loaded.laws, &monitors, &hints, true);
-        let (_, failed2, raw2) = judge(&m2);
-        if others(&raw2) == 0 && failed2.len() < failed_lines.len() {
-            m = m2; failed_lines = failed2; raw = raw2; framed = true;
+        let (_, raw2) = judge(&m2);
+        let (failed2, others2, direct2) = read_answer(&m2, &raw2);
+        if others2 == 0 && (failed2.len() < failed.len() || direct2 < direct) && failed2.keys().all(|k| failed.contains_key(k)) {
+            m = m2; failed = failed2; other_errors = others2; framed = true;
         } else {
             let _ = std::fs::write(&file, &m.text);
         }
     }
-    let other_errors = others(&raw);
-    let verdict = |o: &Obligation| if !judged { "not judged" } else if failed_lines.contains(&o.line) { "not proved" } else { "proved" };
+    let key = |o: &Obligation| (o.signal.clone(), o.rule.clone());
+    let verdict = |o: &Obligation| if !judged { "not judged" } else if failed.contains_key(&key(o)) { "not proved" } else { "proved" };
     let proved = m.obligations.iter().filter(|o| verdict(o) == "proved").count();
     let not_proved = m.obligations.iter().filter(|o| verdict(o) == "not proved").count();
+    let method = |who: &str| m.methods.iter().find(|x| x.signal == who);
+    let any: BTreeSet<&String> = m.methods.iter().flat_map(|x| x.any.iter()).collect();
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "schema": "soma.prove/1",
             "judged": judged,
             "model": file.display().to_string(),
-            "obligations": m.obligations.iter().map(|o| serde_json::json!({ "signal": o.signal, "rule": o.rule, "verdict": verdict(o) }))
+            "obligations": m.obligations.iter().map(|o| {
+                    let mut j = serde_json::json!({ "signal": o.signal, "rule": o.rule, "verdict": verdict(o),
+                        // what the proof leans on: the obligations of the signals it calls (proved, or this one is not),
+                        // and the signals it gives every value
+                        "calls": method(&o.signal).map(|x| x.calls.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+                        "any_value_of": method(&o.signal).map(|x| x.any.iter().cloned().collect::<Vec<_>>()).unwrap_or_default() });
+                    if let Some(why) = failed.get(&key(o)).filter(|w| !w.is_empty()) { j["why"] = serde_json::json!(why); }
+                    j
+                })
                 .chain(m.unknown.iter().map(|(s, r, why)| serde_json::json!({ "signal": s, "rule": r, "verdict": "unknown", "why": format!("not translated: {}", why) }))).collect::<Vec<_>>(),
             // kept apart: what is owed, what is proved, what failed, what is unknown; and what owes nothing
             "counts": { "obligations": m.obligations.len() + m.unknown.len(), "proved": proved, "not_proved": not_proved, "unknown": m.unknown.len(),
@@ -701,7 +976,10 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             let mark = match verdict(o) { "proved" => "✓", "not proved" => "✗", _ => "·" };
             println!("  {} {} keeps \"{}\": {}", mark, o.signal, o.rule, match verdict(o) {
                 "proved" => "proved for every call, on every state where the rule holds".to_string(),
-                "not proved" => format!("not proved — a hint in proofs/{}.hint (Dafny statements, e.g. `assert …;`), or the body does not keep the rule: `soma attack` looks for a trace", o.signal),
+                "not proved" => match failed.get(&key(o)).filter(|w| !w.is_empty()) {
+                    Some(why) => format!("not proved — {}", why),
+                    None => format!("not proved — a hint in proofs/{}.hint (Dafny statements, e.g. `assert …;`), or the body does not keep the rule: `soma attack` looks for a trace", o.signal),
+                },
                 _ => "not judged".to_string(),
             });
         }
@@ -716,6 +994,8 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
         } else {
             println!("{} obligation(s): {} proved, {} not proved, {} unknown; {} signal(s) owe none — the model: {}", m.obligations.len() + m.unknown.len(), proved, not_proved, m.unknown.len(), m.inert.len(), file.display());
             println!("(proved on the model Soma derives from the program: guards and contracts hold on entry, a refusal writes nothing. `not proved` is not `refuted`: `soma attack` looks for the trace.)");
+            if m.methods.iter().any(|x| !x.calls.is_empty()) { println!("(a signal that calls another leans on what the other is proved to keep, and is not proved if the other is not; it proves itself that the rules hold where it calls)"); }
+            if !any.is_empty() { println!("(given every value of its type, since it is not translated and its frame lets it change nothing: {})", any.iter().map(|x| format!("`{}`", x)).collect::<Vec<_>>().join(", ")); }
             if framed { println!("(with the frame facts Soma states after each write — \"the other keys read what they read\" — each one proved by Dafny, none assumed)"); }
             if !m.unknown.is_empty() || !m.rules_left_out.is_empty() {
                 println!("NOT PROVEN as a whole: {} obligation(s) unknown{} — what is not translated is neither proved nor refuted",

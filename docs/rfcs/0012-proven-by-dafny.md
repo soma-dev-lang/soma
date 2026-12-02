@@ -71,8 +71,40 @@ each write `slot[k] := v` and for each state of the law that reads the
 slot, the frame fact `forall x :: x != k ==> state(after, x) ==
 state(before, x)`. These are `assert`s: Dafny proves each one, none is
 assumed, and no hypothesis is added to any obligation. The second answer
-is kept only if every frame fact is proved and it proves more; the summary
-then says so (`--json`: `frame_facts`).
+is kept only if it loses nothing and proves more; the summary then says so
+(`--json`: `frame_facts`). When the same slot is written at two keys, the
+value the state read at the key written is named too — a definition.
+
+### A signal that calls a signal that writes
+
+Measured on the interpreter first: a call is refused where the contract or
+the derived guards of the callee do not hold, a refusal inside the callee
+puts back what the callee wrote (slots and machine), outside a `try` it
+stops the caller, which puts back what it wrote, and under `try` the
+caller goes on and reads `.error`.
+
+- Each method returns `refused` and has one more `ensures`: `refused ==>
+  nothing is written`. It is proved, like the rules.
+- A call is read in four places: `let x = f(…)`, `let x = try { f(…) }`,
+  `return f(…)` and `f(…)` alone. Inside a larger expression its place
+  among the reads would matter: not translated, so unknown.
+- At the call, the caller must PROVE that the rules hold (the callee's
+  `requires`); it tests the callee's contract and guards, which refuse.
+  Of what the callee did, it knows what the callee's obligations say — the
+  rules hold, and nothing was written if it refused — and nothing else.
+- A caller leans on the obligations of its callee: if one of them is not
+  proved, no obligation of the caller is (`it calls X, which is not proved
+  to keep the rules`), and so on up. If the callee is not translated, the
+  caller is not either: unknown.
+- Any error of Dafny inside a method that is not the `ensures` of a rule —
+  the rules not proved at a call, a frame fact, a hint, a time limit —
+  fails every obligation of that signal: after such an error the solver
+  goes on with what it did not prove.
+- A signal that is not translated and whose frame lets it change nothing
+  (a strategy) is given EVERY value of its type where it is called: what
+  is proved is proved whatever it returns. The summary names it; `--json`
+  gives, per obligation, `calls` and `any_value_of`.
+- No `assume` is written anywhere in the model.
 
 ## Measured
 
@@ -81,10 +113,13 @@ then says so (`--json`: `frame_facts`).
   removed from the body, the obligation of that signal is not proved, and
   `soma attack` gives the trace.
 - The game of `site/try/nim/` (7 rules, 2 with an `always`, 4 signals):
-  the bot's move keeps both rules, proved with the frame facts; `take` and
-  `quick` are unknown (a call of a signal that writes is not translated);
-  the strategy owes nothing. A bot that removes one match more than it
-  takes: both obligations not proved.
+  6 obligations of 6 proved, with the frame facts — the bot's move, `take`
+  which calls it under a `try`, `quick` which calls `take`; the strategy
+  owes nothing and is given every value. A bot that removes one match more
+  than it takes: its 2 obligations not proved, and the 4 of its callers
+  with them. A move given one match back before the bot answers (found
+  until now by `soma attack` only): not proved, at the call. A bot whose
+  body is not translated (`max`): 6 unknown.
 - Field project, reduced base (197 rules, 20 invariants, 56 signals, a
   skeleton frozen, flesh in progress): 0 invariant stated. Its states are
   queries over journals of facts — `List` slots, `filter`/`len`/`sum`,
