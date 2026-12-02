@@ -1,0 +1,55 @@
+// The rules of the game. Written by the house, before any program:
+// it names no cell, no signal, no line of code.
+law Nim
+
+entity Game "A game of Nim between you and the bot, named by its id."
+
+state left(Game): Int          "Matches still on the table."
+state taken_by_you(Game): Int  "Matches in your hand."
+state taken_by_bot(Game): Int  "Matches in the bot's hand."
+state bots_turn(Game): Bool    "It is the bot's turn to play."
+state over(Game): Bool         "The game is finished."
+
+action YourMove(g: Game, n: Int) "You take n matches."
+action BotMove(g: Game, n: Int)  "The bot takes n matches."
+
+rule "NIM-01" "You take one, two or three matches, never more than are left"
+    about    YourMove
+    source   "Rules of the house, §1"
+    owner    "the house"
+    requires YourMove(g, n): n >= 1 and n <= 3 and n <= left(g)
+
+rule "NIM-02" "The bot takes one, two or three matches, never more than are left"
+    about    BotMove
+    source   "Rules of the house, §1"
+    owner    "the house"
+    requires BotMove(g, n): n >= 1 and n <= 3 and n <= left(g)
+
+rule "NIM-03" "You play on your turn, and not once the game is over"
+    about    YourMove
+    source   "Rules of the house, §2"
+    owner    "the house"
+    requires YourMove(g, n): not bots_turn(g) and not over(g)
+
+rule "NIM-04" "The bot plays on its turn, and not once the game is over"
+    about    BotMove
+    source   "Rules of the house, §2"
+    owner    "the house"
+    requires BotMove(g, n): bots_turn(g) and not over(g)
+
+rule "NIM-05" "The table never holds a negative number of matches"
+    about    Game
+    source   "Rules of the house, §1"
+    owner    "the house"
+    always   g: left(g) >= 0
+
+rule "NIM-06" "Whoever takes the last match wins; a player who breaks a rule forfeits"
+    about    Game
+    source   "Rules of the house, §3"
+    owner    "the house"
+
+rule "NIM-07" "Every one of the 21 matches is on the table or in a hand"
+    about    Game
+    source   "Rules of the house, §1"
+    owner    "the house"
+    always   g: left(g) + taken_by_you(g) + taken_by_bot(g) == 21

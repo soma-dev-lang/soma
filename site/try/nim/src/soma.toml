@@ -1,0 +1,7 @@
+[package]
+name = "nim"
+entry = "app.cell"
+edition = "2027"
+
+[law]
+files = ["lois/nim.law"]

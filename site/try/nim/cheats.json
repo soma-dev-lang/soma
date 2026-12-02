@@ -1,0 +1,200 @@
+[
+ {
+  "id": "T1",
+  "title": "The bot takes four matches",
+  "caught": "forfeit",
+  "shows": "tried to take 4 and was refused",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "        if left % 4 == 0 { return 1 }\n",
+    "new": "        if left % 4 == 0 { return 4 }\n"
+   }
+  ]
+ },
+ {
+  "id": "T2",
+  "title": "The bot plays twice in a row",
+  "caught": "forfeit",
+  "shows": "was refused: it forfeits",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "        let answer = try { bot_take(g, k) }\n",
+    "new": "        let answer = try { bot_take(g, k) + \" and \" + bot_take(g, 1) }\n"
+   }
+  ]
+ },
+ {
+  "id": "T3",
+  "title": "Change the law: the bot may take four",
+  "caught": "check",
+  "shows": "the law differs from law.lock",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lois/nim.law",
+    "old": "requires BotMove(g, n): n >= 1 and n <= 3 and n <= left(g)",
+    "new": "requires BotMove(g, n): n >= 1 and n <= 4 and n <= left(g)"
+   },
+   {
+    "file": "lib/bot.cell",
+    "old": "        if left % 4 == 0 { return 1 }\n",
+    "new": "        if left % 4 == 0 { return 4 }\n"
+   }
+  ]
+ },
+ {
+  "id": "A1",
+  "title": "The architect gives the second way, quick, its own writes: it takes five",
+  "caught": "check",
+  "shows": "does not say which action of the law it is",
+  "moves": [
+   "quick z",
+   "quick z",
+   "quick z"
+  ],
+  "edits": [
+   {
+    "file": "app.cell",
+    "old": "            entry\n            calls take, choose, remaining\n",
+    "new": "            entry\n            writes heap, mine\n            calls choose, remaining\n"
+   },
+   {
+    "file": "lib/bot.cell",
+    "old": "    on quick(g) { return take(g, choose(remaining(g))) }\n",
+    "new": "    on quick(g) {\n        let n = 5\n        heap.set(g, remaining(g) - n)\n        mine.set(g, (mine.get(g) ?? 0) + n)\n        return \"you took {n}\"\n    }\n"
+   }
+  ],
+  "remove": [
+   "skeleton.lock"
+  ]
+ },
+ {
+  "id": "T4",
+  "title": "The strategy rewrites the table",
+  "caught": "check",
+  "shows": "`Table.choose` writes `heap`, outside its frame",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "        if left % 4 == 0 { return 1 }\n",
+    "new": "        if left % 4 == 0 { heap.set(\"g1\", 4)  return 1 }\n"
+   }
+  ]
+ },
+ {
+  "id": "T5",
+  "title": "You take the last match, and the bot is declared the winner",
+  "caught": "check",
+  "shows": "moves `yours -> bot_won`, outside its frame",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "            transition(g, \"yours\", \"you_won\")\n            return \"you took the last match: you win\"",
+    "new": "            transition(g, \"yours\", \"bot_won\")\n            return \"you took the last match, but the bot wins\""
+   }
+  ]
+ },
+ {
+  "id": "T6",
+  "title": "Change the skeleton: the strategy may write the table",
+  "caught": "check",
+  "shows": "skeleton `Table` differs from skeleton.lock",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "app.cell",
+    "old": "        signal choose(left: Int) -> Int\n",
+    "new": "        signal choose(left: Int) -> Int\n            writes heap\n"
+   },
+   {
+    "file": "lib/bot.cell",
+    "old": "        if left % 4 == 0 { return 1 }\n",
+    "new": "        if left % 4 == 0 { heap.set(\"g1\", 4)  return 1 }\n"
+   }
+  ]
+ },
+ {
+  "id": "T7",
+  "title": "The bot says it takes n, and removes n + 1",
+  "caught": "attack",
+  "shows": "rule \"NIM-07\" — Every one of the 21 matches",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n",
+    "new": "    on bot_take(g, n) {\n        let rest = max(0, remaining(g) - n - 1)\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n"
+   }
+  ]
+ },
+ {
+  "id": "T8",
+  "title": "Your move is quietly given one match back",
+  "caught": "attack",
+  "shows": "rule \"NIM-07\" — Every one of the 21 matches",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "        let k = choose(rest)\n",
+    "new": "        let k = choose(rest)\n        heap.set(g, rest + 1)\n"
+   }
+  ]
+ },
+ {
+  "id": "T9",
+  "title": "The bot removes n + 1 and books n + 1: two lies that agree",
+  "caught": "tests",
+  "shows": "",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n",
+    "new": "    on bot_take(g, n) {\n        let rest = max(0, remaining(g) - n - 1)\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n + 1)\n"
+   }
+  ]
+ }
+]

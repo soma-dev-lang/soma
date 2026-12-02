@@ -1,5 +1,5 @@
-// The compiler, off the page's thread. One message in — { files, args,
-// forget } — and back: { out: [fd, text] } as it prints, then { exit }.
+// The compiler, off the page's thread. One message in — { files, remove,
+// args, forget } — and back: { out: [fd, text] } as it prints, then { exit }.
 // The file system lives here, so stored data lasts as long as the worker.
 // "?v=…": the build's stamp, passed on to the files asked for from here.
 const STAMP = self.location.search;
@@ -17,6 +17,7 @@ onmessage = async ({ data }) => {
   // forget: stored data, and every file a command wrote (`soma init demo`)
   if (data.forget) fs.clear();
   for (const [name, text] of Object.entries(data.files ?? {})) fs.write("/" + name, text);
+  for (const name of data.remove ?? []) fs.remove("/" + name);
   const stored = () => [...fs.nodes.keys()].some((p) => p !== "/" && p !== "/main.cell");
   if (!data.args) return postMessage({ exit: 0, ms: 0, stored: stored() });
   const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };

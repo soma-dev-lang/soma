@@ -1,0 +1,46 @@
+// The FLESH. No body checks the rules of the game: those refusals are
+// derived from the law and run before the body.
+flesh Table {
+    on remaining(g) { return heap.get(g) ?? 21 }
+
+    on take(g, n) {
+        let rest = remaining(g) - n
+        heap.set(g, rest)
+        mine.set(g, (mine.get(g) ?? 0) + n)
+        if rest == 0 {
+            under "NIM-06"
+            transition(g, "yours", "you_won")
+            return "you took the last match: you win"
+        }
+        transition(g, "yours", "bots")
+        let k = choose(rest)
+        let answer = try { bot_take(g, k) }
+        if answer.error != () {
+            under "NIM-06"
+            transition(g, "bots", "you_won")
+            return "you took {n}, the bot tried to take {k} and was refused: it forfeits, you win"
+        }
+        return "you took {n}, " + answer.value
+    }
+
+    on quick(g) { return take(g, choose(remaining(g))) }
+
+    on bot_take(g, n) {
+        let rest = remaining(g) - n
+        heap.set(g, rest)
+        its.set(g, (its.get(g) ?? 0) + n)
+        if rest == 0 {
+            under "NIM-06"
+            transition(g, "bots", "bot_won")
+            return "the bot took {n}, the last match: the bot wins"
+        }
+        transition(g, "bots", "yours")
+        return "the bot took {n}: {rest} left"
+    }
+
+    // ← the strategy. Leave a multiple of four and you cannot lose.
+    on choose(left) {
+        if left % 4 == 0 { return 1 }
+        return left % 4
+    }
+}

@@ -1155,6 +1155,120 @@ TRY_CSS = """
 """
 
 
+NIM_FILES = ("lois/nim.law", "app.cell", "lib/bot.cell", "law.lock", "skeleton.lock", "soma.toml")
+
+
+def try_stamp():
+    """One stamp for the files of /try/ and /try/nim/ (see build_try)."""
+    stamp = hashlib.sha256()
+    names = ["try.js", "worker.js", "wasi.js", "examples.json", "soma.wasm", "nim/nim.js", "nim/cheats.json"]
+    for name in names + ["nim/src/" + f for f in NIM_FILES]:
+        p = os.path.join(SITE, "try", name)
+        if os.path.exists(p):
+            stamp.update(open(p, "rb").read())
+    return stamp.hexdigest()[:12]
+
+
+NIM_CSS = """
+.nim-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:1.4rem;align-items:start;margin:1.4rem 0}
+@media (max-width:900px){.nim-grid{grid-template-columns:minmax(0,1fr)}}
+.nim button,.nim input{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.3rem .65rem}
+.nim button{cursor:pointer}.nim button:hover:not(:disabled){border-color:var(--accent)}.nim button:disabled{opacity:.45;cursor:default}
+.nim h3{margin:1.3rem 0 .5rem;font-size:1rem}.nim h3:first-child{margin-top:0}
+#nim-matches{display:flex;flex-wrap:wrap;gap:5px;margin:.2rem 0 .5rem}
+#nim-matches i{display:block;width:9px;height:52px;border-radius:3px;background:linear-gradient(var(--bad) 0 9px,var(--accent) 9px);transition:opacity .25s}
+#nim-matches i.gone{opacity:.12}
+#nim-left{margin:0 0 .6rem;font-size:.85rem;color:var(--muted)}
+#nim-take{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+#nim-take button[data-n]{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+#nim-say{min-height:4.2em;margin:.8rem 0 0;padding:.6rem .8rem;border-left:3px solid var(--line);background:var(--panel);border-radius:0 6px 6px 0}
+#nim-say.bad{border-color:var(--bad)}#nim-say.good{border-color:var(--accent)}
+#nim-cheats{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}
+#nim-cheats button{width:100%;text-align:left}
+#nim-verdict-title{margin:.9rem 0 .3rem;font-weight:600}
+#nim-verdict{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.3rem .9rem;margin:0;font-size:.9rem}
+#nim-verdict dt{font-family:var(--mono);font-size:.82rem;color:var(--muted);white-space:nowrap}#nim-verdict dd{margin:0}
+#nim-verdict dd.bad{color:var(--bad)}#nim-verdict dd.good{color:var(--accent)}
+#nim-tabs{display:flex;flex-wrap:wrap;gap:.3rem}
+#nim-tabs button{font-size:.82rem;border-radius:6px 6px 0 0;border-bottom:none;color:var(--muted)}
+#nim-tabs button[aria-selected=true]{color:var(--fg);background:var(--code-bg);border-color:var(--accent)}
+#nim-code{display:block;width:100%;height:34rem;resize:vertical;margin:0;padding:.9rem 1rem;font:.86rem/1.5 var(--mono);tab-size:4;color:var(--fg);background:var(--code-bg);border:1px solid var(--line);border-radius:0 8px 8px 8px;white-space:pre;overflow:auto}
+#nim-code:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.nim-under{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0 0;font-size:.85rem;color:var(--muted)}.nim-under span{flex:1 1 12rem}
+#nim-form{display:flex;gap:.5rem;align-items:center;margin:0 0 .5rem}
+#nim-form label{font:600 .9rem var(--mono);color:var(--muted);white-space:nowrap}#nim-form input{flex:1;min-width:0;font-family:var(--mono);font-size:.88rem}
+#nim-out{height:15rem;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;font-size:.82rem}
+#nim-out .cmd{color:var(--accent);font-weight:600}#nim-out .end{color:var(--faint)}#nim-out .bad{color:var(--bad)}
+"""
+
+
+def build_nim(site):
+    """/try/nim/: a game whose rules are a law, whose shape is a skeleton and
+    whose code is the visitor's to rewrite (site/try/nim/: nim.js, cheats.json
+    and the program under src/, judged by tools/try_nim_test.mjs)."""
+    root = os.path.join(SITE, "try", "nim")
+    src = {f: open(os.path.join(root, "src", f), encoding="utf-8").read() for f in NIM_FILES}
+    cheats = json.load(open(os.path.join(root, "cheats.json"), encoding="utf-8"))
+    for c in cheats:
+        for e in c["edits"]:
+            if src[e["file"]].count(e["old"]) != 1:
+                site.problems.append(f"try/nim/: cheat {c['id']} no longer applies to {e['file']}")
+    stamp = try_stamp()
+    listed = "".join(f"<li>{html.escape(c['title'])}</li>" for c in cheats)
+    body = f"""<style>{TRY_CSS}{NIM_CSS}</style>
+<p class="lede">Twenty-one matches. You and the bot take one, two or three in turn; whoever takes the last match wins. First, beat the bot. Then rewrite its code so that it wins anyway — and see what stops you.</p>
+<p>The game is a Soma program in three layers, in three files. <strong>The law</strong> states the rules of the house and names no line of code. <strong>The skeleton</strong> says what is stored and what each signal may read, write and call. <strong>The flesh</strong> is the code — the only part a cheat should need to touch. The compiler runs in this page, as on <a href="/try/">Try it</a>: nothing you type is sent anywhere.</p>
+<div class="nim">
+<div class="nim-grid">
+<div>
+<h3>The table</h3>
+<div id="nim-matches" aria-hidden="true"></div>
+<p id="nim-left"></p>
+<div id="nim-take"><button type="button" data-n="1" disabled>Take 1</button><button type="button" data-n="2" disabled>Take 2</button><button type="button" data-n="3" disabled>Take 3</button><button type="button" id="nim-quick" disabled title="soma run app.cell quick: the strategy plays for you">Play for me</button><button type="button" id="nim-new">New game</button></div>
+<p id="nim-say" role="status">This page needs JavaScript and WebAssembly to play.</p>
+<h3>Make the bot cheat</h3>
+<p>Each of these rewrites the files for you, then asks the compiler. Or write your own in the flesh and press <em>Judge my change</em>.</p>
+<ol id="nim-cheats">{listed}</ol>
+<p id="nim-verdict-title"></p>
+<dl id="nim-verdict"></dl>
+</div>
+<div>
+<div id="nim-tabs" role="tablist"></div>
+<textarea id="nim-code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="The file shown">{html.escape(src["lib/bot.cell"])}</textarea>
+<p class="nim-under"><span id="nim-tab-note">the code. Rewrite it.</span><button type="button" id="nim-judge">Judge my change</button><button type="button" id="nim-restore" disabled>Restore the honest files</button></p>
+<h3>What soma printed</h3>
+<form id="nim-form"><label for="nim-cmd">$ soma</label><input id="nim-cmd" value="law" spellcheck="false" autocapitalize="off" autocomplete="off"><button>Run</button></form>
+<pre id="nim-out" role="log" aria-label="What soma printed"></pre>
+</div>
+</div>
+</div>
+<script type="module" src="/try/nim/nim.js?v={stamp}"></script>
+
+<h2>What to look for</h2>
+<p>To beat the bot, take one match, then always leave it a multiple of four. To make it win anyway, you have to break a rule — and each kind of cheat meets a different layer.</p>
+<ul>
+<li><strong>A move the rules forbid</strong> (the bot takes four, or plays twice) passes <code>check</code>: the code is well formed. It is refused when it is played, <em>by the law</em>, with the number of the rule — and the bot forfeits. No line of the flesh checks “one to three matches” or “each in turn”: the refusals are derived from the law and run before the body.</li>
+<li><strong>The law holds every path.</strong> <em>Play for me</em> is a second way to move, the signal <code>quick</code>. As long as it goes through <code>take</code>, the rules apply to it with no line written for it. Give it its own writes — that is the architect's cheat, a change of the skeleton — and <code>check</code> refuses: it changes a state the law speaks of without saying which action of the law it is.</li>
+<li><strong>A write outside the frame</strong> (the strategy changes the table; your win is recorded as the bot's) is stopped by <code>check</code>, before anything runs: the skeleton says which signal may write what, and move the game from which state to which.</li>
+<li><strong>Changing the rules instead</strong> — editing the law, or the skeleton — is stopped by the two locks, <code>law.lock</code> and <code>skeleton.lock</code>. A change of the rules is a decision of the person who owns them, recorded on purpose; it does not ride along with a change of code.</li>
+<li><strong>A lie about the count</strong> (the bot says it takes one and removes two; your move is given a match back) passes <code>check</code>, and every move is accepted when it is played. The law still catches it: rule NIM-07 says every one of the 21 matches is on the table or in a hand, and <code>soma attack</code>, which plays short games against the rules that must always hold, finds one move that breaks it.</li>
+<li><strong>Two lies that agree</strong> (the bot removes two <em>and</em> books two, while saying one) pass everything but the tests. The count adds up, the right signal writes the right slot, every move is a legal one. The layers bound what code may do; they do not replace knowing what it should do — which is what the tests, one under each rule, are for.</li>
+</ul>
+<p>What this page does not show: <code>soma verify</code> sees none of the cheats that <code>check</code> lets through, and <code>soma attack</code> searches games of three moves at most — finding nothing proves nothing, and it says so.</p>
+
+<h2>The three files</h2>
+<p>The law, <code>lois/nim.law</code>:</p>
+<pre><code>{html.escape(src["lois/nim.law"])}</code></pre>
+<p>The skeleton and one test for each rule, <code>app.cell</code>:</p>
+<pre><code>{html.escape(src["app.cell"])}</code></pre>
+<p>The flesh, <code>lib/bot.cell</code>:</p>
+<pre><code>{html.escape(src["lib/bot.cell"])}</code></pre>
+"""
+    site.write("try/nim/", "Make the bot cheat: a game in three layers", body,
+               "A game of Nim in Soma, run in the page: beat the bot, then rewrite its code so that it cheats, and see which layer stops it — the law, the skeleton, the locks, or only the tests.",
+               ld_type="WebApplication")
+
+
 def build_try(site):
     """/try/: the page of site/try/ (try.js, worker.js, wasi.js, examples.json
     and soma.wasm, built by tools/build_wasm.sh). Its first example is in the
@@ -1165,12 +1279,7 @@ def build_try(site):
     # one stamp for the page's files: each is asked for as `file?v=<stamp>`,
     # so it can be cached for good (site/_headers), and a new build never
     # runs with a file of the one before (a new soma.wasm with an old wasi.js)
-    stamp = hashlib.sha256()
-    for name in ("try.js", "worker.js", "wasi.js", "examples.json", "soma.wasm"):
-        p = os.path.join(SITE, "try", name)
-        if os.path.exists(p):
-            stamp.update(open(p, "rb").read())
-    stamp = stamp.hexdigest()[:12]
+    stamp = try_stamp()
     first = examples[0]
     listed = "".join(
         f'<li><strong>{html.escape(e["title"])}.</strong> {html.escape(e["note"])}</li>' for e in examples)
@@ -1199,6 +1308,9 @@ def build_try(site):
 <p>What a program stores in a <code>[persistent]</code> slot or a state machine, and every file a command writes, is kept from one run to the next, as on a disk, until you change example, press <em>Forget stored data</em> or close the page.</p>
 <p>A <code>[native]</code> handler is compiled by the installed binary through a Rust toolchain; a browser tab has none. Here the compiler writes WebAssembly instead, and the browser compiles that to machine code — for the handlers made of <code>Int</code> and <code>Bool</code> arithmetic, comparisons, <code>if</code>, <code>while</code> and calls to one another. Compiled code computes on 64 bits and decides nothing on its own: on a result past 64 bits, a division that is not exact or by zero, a loop bound overrun or a recursion too deep, it stops and the interpreter runs the handler again, so the answer is always the interpreter's. The other <code>[native]</code> handlers (strings, floats, big integers) run interpreted: same results, slower.</p>
 <p>A browser tab has one thread, no process and no network. So the commands that start a server, a second process or a Rust build — <code>serve</code>, <code>next</code>, <code>law</code>, <code>build</code> — are not offered. For those, <a href="/">install Soma</a>.</p>
+
+<h2>A game to break</h2>
+<p><a href="/try/nim/">Make the bot cheat</a>: a game of Nim in three files — its rules as a law, its shape as a skeleton, its code as flesh. Beat the bot, then rewrite its code so that it cheats, and see which layer stops it.</p>
 
 <h2>The examples</h2>
 <ul>{listed}</ul>
@@ -1242,6 +1354,7 @@ def build(soma, version, date, commit, builtins, gotchas, entries):
     build_basics(site)
     build_changelog(site)
     build_try(site)
+    build_nim(site)
     build_404(site)
     LAST["judged"] = site.judged
     return site.pages, site.problems

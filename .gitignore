@@ -39,6 +39,7 @@ site/changelog/
 # the "Try it" page: its HTML, and the compiler as WebAssembly (tools/build_wasm.sh)
 site/try/index.html
 site/try/soma.wasm
+site/try/nim/index.html
 
 # the improvement harness: reference binary, last scorecard
 tools/harness/.ref/
