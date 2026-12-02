@@ -92,7 +92,15 @@ impl World<'_> {
 
     fn call(&self, cell: &str, name: &str, args: &[ast::Spanned<Expr>], from: &str) -> R<String> {
         let who = format!("{}.{}", cell, name);
-        if !self.queries.contains(&who) { return Err(format!("a call of `{}`, which is not a signal that only reads", who)); }
+        if !self.queries.contains(&who) {
+            // `max(…)` in a body is not a signal of the cell: say what it is
+            let is_signal = self.program.cells.iter().any(|c| c.node.name == cell && c.node.sections.iter().any(|x| match &x.node {
+                Section::Face(face) => face.declarations.iter().any(|d| matches!(&d.node, ast::FaceDecl::Signal(decl) if decl.name == name)),
+                Section::OnSignal(on) => on.signal_name == name,
+                _ => false,
+            }));
+            return Err(if is_signal { format!("a call of `{}`, which is not a signal that only reads", who) } else { format!("a call of `{}`, which this translation does not model", name) });
+        }
         let f = format!("q_{}_{}", ident(cell), ident(name));
         Ok(self.apply(&f, args.iter().map(|x| self.expr(&x.node, from)).collect::<R<Vec<_>>>()?))
     }
@@ -290,6 +298,15 @@ pub struct Model {
     pub left_out: Vec<(String, String)>,
     /// (rule, why its statement could not be written)
     pub rules_left_out: Vec<(String, String)>,
+    /// (`Cell.signal`, rule, why): what would have been an obligation, of a
+    /// signal that may change a state and was not translated. Neither proved
+    /// nor refuted: unknown — and the whole is not proven while one remains.
+    pub unknown: Vec<(String, String, String)>,
+    /// `Cell.signal` not translated whose frame lets it change nothing
+    /// (no write, no move, no emit, no call of a signal that may): it keeps
+    /// every rule and owes no proof. An absence of obligation, which is not
+    /// an obligation left unjudged.
+    pub inert: BTreeSet<String>,
 }
 
 /// The Dafny model of the program and of what its law says always holds.
@@ -509,7 +526,42 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         // a slot left out makes every signal that touches it fail to translate: said once, here
         left_out.push((format!("slot {}", slot), why));
     }
-    Model { text: out, obligations, left_out, rules_left_out }
+    // What was left out and may change a state: one unknown per rule. A
+    // frame is what `check` holds the body to, so a signal whose frame
+    // writes, moves and emits nothing, and calls only signals of that kind,
+    // changes nothing whatever its body says; an open frame (a plain cell)
+    // promises nothing.
+    let decl_of = |who: &str| cells.iter().find_map(|c| c.sections.iter().find_map(|x| match &x.node {
+        Section::Face(face) => face.declarations.iter().find_map(|d| match &d.node {
+            ast::FaceDecl::Signal(decl) if format!("{}.{}", c.name, decl.name) == who => Some((c.name.clone(), decl)),
+            _ => None,
+        }),
+        _ => None,
+    }));
+    let mut inert: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let mut grew = false;
+        for (who, _) in &left_out {
+            if inert.contains(who) { continue; }
+            let Some((cell, decl)) = decl_of(who) else { continue };
+            let Some(f) = &decl.frame else { continue };
+            let quiet = f.writes.is_empty() && f.moves.is_empty() && f.emits.is_empty() && f.calls.iter().all(|c| {
+                let callee = if c.contains('.') { c.clone() } else { format!("{}.{}", cell, c) };
+                // a builtin (it reaches no slot and no machine: those are the frame's `writes` and
+                // `moves`), a signal that only reads, or one already known to change nothing. A
+                // signal of another cell that is not found here (`Other.f`) is not known to be quiet.
+                (decl_of(&callee).is_none() && !c.contains('.')) || w.queries.contains(&callee) || inert.contains(&callee)
+            });
+            if quiet { inert.insert(who.clone()); grew = true; }
+        }
+        if !grew { break; }
+    }
+    let mut unknown: Vec<(String, String, String)> = Vec::new();
+    for (who, why) in &left_out {
+        if decl_of(who).is_none() || inert.contains(who) { continue; }
+        for (rule, _) in &invs { unknown.push((who.clone(), rule.clone(), why.clone())); }
+    }
+    Model { text: out, obligations, left_out, rules_left_out, unknown, inert }
 }
 
 fn hints_of(root: &std::path::Path) -> BTreeMap<String, String> {
@@ -582,7 +634,12 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             "schema": "soma.prove/1",
             "judged": judged,
             "model": file.display().to_string(),
-            "obligations": m.obligations.iter().map(|o| serde_json::json!({ "signal": o.signal, "rule": o.rule, "verdict": verdict(o) })).collect::<Vec<_>>(),
+            "obligations": m.obligations.iter().map(|o| serde_json::json!({ "signal": o.signal, "rule": o.rule, "verdict": verdict(o) }))
+                .chain(m.unknown.iter().map(|(s, r, why)| serde_json::json!({ "signal": s, "rule": r, "verdict": "unknown", "why": format!("not translated: {}", why) }))).collect::<Vec<_>>(),
+            // kept apart: what is owed, what is proved, what failed, what is unknown; and what owes nothing
+            "counts": { "obligations": m.obligations.len() + m.unknown.len(), "proved": proved, "not_proved": not_proved, "unknown": m.unknown.len(),
+                        "rules_not_stated": m.rules_left_out.len(), "no_obligation": m.inert.len() },
+            "proven": judged && not_proved == 0 && other_errors == 0 && m.unknown.is_empty() && m.rules_left_out.is_empty(),
             "not_translated": m.left_out.iter().map(|(w, why)| serde_json::json!({ "what": w, "why": why })).collect::<Vec<_>>(),
             "rules_not_stated": m.rules_left_out.iter().map(|(r, why)| serde_json::json!({ "rule": r, "why": why })).collect::<Vec<_>>(),
             "other_errors": other_errors,
@@ -596,15 +653,24 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
                 _ => "not judged".to_string(),
             });
         }
-        for (w, why) in &m.left_out { println!("  · {} — not translated: {}", w, why); }
+        for (s, r, why) in &m.unknown { println!("  ? {} keeps \"{}\": unknown — not translated: {}", s, r, why); }
+        for (w, why) in m.left_out.iter().filter(|(w, _)| !m.unknown.iter().any(|(s, _, _)| s == w)) {
+            println!("  · {} — not translated: {}{}", w, why, if m.inert.contains(w) { " — its frame lets it change nothing: it owes no proof" } else { "" });
+        }
         for (r, why) in &m.rules_left_out { println!("  · rule \"{}\" — not stated: {}", r, why); }
         if other_errors > 0 { println!("  ! dafny reports {} other error(s) in the model (a hint that does not hold, or a limit of the translation): {}", other_errors, file.display()); }
         if !judged {
             println!("not judged: `dafny` is not installed — the obligations are written in {} (`brew install dafny`, or https://dafny.org)", file.display());
         } else {
-            println!("{} of {} obligation(s) proved; {} not proved; {} signal(s) or state(s) not translated — the model: {}", proved, m.obligations.len(), not_proved, m.left_out.len(), file.display());
-            println!("(proved on the model Soma derives from the program: guards and contracts hold on entry, a refusal writes nothing. What is not translated is NOT proven.)");
+            println!("{} obligation(s): {} proved, {} not proved, {} unknown; {} signal(s) owe none — the model: {}", m.obligations.len() + m.unknown.len(), proved, not_proved, m.unknown.len(), m.inert.len(), file.display());
+            println!("(proved on the model Soma derives from the program: guards and contracts hold on entry, a refusal writes nothing. `not proved` is not `refuted`: `soma attack` looks for the trace.)");
+            if !m.unknown.is_empty() || !m.rules_left_out.is_empty() {
+                println!("NOT PROVEN as a whole: {} obligation(s) unknown{} — what is not translated is neither proved nor refuted",
+                    m.unknown.len(), if m.rules_left_out.is_empty() { String::new() } else { format!(", {} rule(s) not stated", m.rules_left_out.len()) });
+            }
         }
     }
-    std::process::exit(if !judged { 2 } else if not_proved > 0 || other_errors > 0 { 1 } else { 0 });
+    // 0: every obligation proved, none unknown. 1: one is not proved. 2: no
+    // judge. 3: none failed, but some are unknown — which is not a success.
+    std::process::exit(if !judged { 2 } else if not_proved > 0 || other_errors > 0 { 1 } else if !m.unknown.is_empty() || !m.rules_left_out.is_empty() { 3 } else { 0 });
 }

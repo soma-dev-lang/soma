@@ -29,8 +29,27 @@ specification. Soma has what they lack — a law its owner writes and locks.
   `proofs/<Cell>.<signal>.hint` — Dafny statements placed before each way
   out of the body.
 - What the translation does not read is NAMED with its reason and never
-  counted as proven. Without Dafny installed the obligations are written
-  and the answer is `not judged` (exit 2).
+  counted as proven. A signal that is not translated and may change a state
+  still owes its obligations: each is listed as `unknown` (`? Cell.signal
+  keeps "RULE": unknown — not translated: …`), rule by rule. A signal whose
+  frame writes, moves and emits nothing, and calls only signals of that
+  kind, changes nothing whatever its body says: it owes no proof, and that
+  is said apart — an absence of obligation is not an obligation left
+  unjudged.
+- Three verdicts and four ways out. `proved`; `not proved` (the solver did
+  not find the proof — which is not a refutation: `soma attack` looks for
+  the trace); `unknown`. Exit 0: every obligation proved and none unknown.
+  Exit 1: one is not proved. Exit 2: `not judged`, no Dafny installed (the
+  obligations are written). Exit 3: none failed and some are unknown, or a
+  rule could not be stated — `NOT PROVEN as a whole`. The summary and
+  `--json` (`counts`, `proven`) keep the numbers apart: obligations,
+  proved, not proved, unknown, rules not stated, signals that owe none.
+
+- Three commands, three contracts. `soma verify` fails on what it refutes
+  (✗) and lets pass, with a ⚠, what is only checked when the program runs.
+  `soma verify --strict` fails on every ⚠ too. `soma verify --rules` is
+  this proof, with the four ways out above. None of them turns "not
+  judged" or "unknown" into a success.
 
 ## The model
 

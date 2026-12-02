@@ -58,7 +58,8 @@ fn every_signal_keeps_the_rule_and_a_body_that_does_not_is_not_proved() {
     let (out, code) = soma(&p, &["prove", "app.cell"], true);
     assert_eq!(code, 0, "{out}");
     for s in ["Desk.close", "Shop.capture", "Shop.refund"] { assert!(out.contains(&format!("✓ {} keeps \"PAY-03\": proved", s)), "{out}"); }
-    assert!(out.contains("3 of 3 obligation(s) proved; 0 not proved; 0 signal(s) or state(s) not translated"), "{out}");
+    assert!(out.contains("3 obligation(s): 3 proved, 0 not proved, 0 unknown; 0 signal(s) owe none"), "{out}");
+    assert!(!out.contains("NOT PROVEN"), "{out}");
     // the body no longer keeps the rule
     rewrite(&p, "lib/shop.cell", KEEPS, "");
     let (out, code) = soma(&p, &["prove", "app.cell", "PAY-03"], true);
@@ -76,9 +77,70 @@ fn what_is_not_translated_is_named_and_not_counted_as_proven() {
     // a loop: this translation states no invariant for it
     rewrite(&p, "lib/shop.cell", "        taken.set(o, (taken.get(o) ?? 0) + n)\n", "        for i in range(0, 1) { taken.set(o, (taken.get(o) ?? 0) + n) }\n");
     let (out, _) = soma(&p, &["prove", "app.cell", "--emit", "dfy"], false);
-    assert!(out.contains("· Shop.capture — not translated: a loop"), "{out}");
+    // …and `capture` writes: what it owed is an obligation still, unknown — not a line left out
+    assert!(out.contains("? Shop.capture keeps \"PAY-03\": unknown — not translated: a loop"), "{out}");
     let m = std::fs::read_to_string(p.join("dfy/Program.dfy")).unwrap();
     assert!(!m.contains("method Shop_capture"), "{m}");
+    if !dafny() { eprintln!("the verdict is skipped: dafny is not installed"); return; }
+    // the others are proved, and the whole is not: exit 3, which is not a success
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("3 obligation(s): 2 proved, 0 not proved, 1 unknown") && out.contains("NOT PROVEN as a whole: 1 obligation(s) unknown"), "{out}");
+    let (json, _) = soma(&p, &["prove", "app.cell", "--json"], true);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["proven"], false, "{json}");
+    assert_eq!(v["counts"], serde_json::json!({ "obligations": 3, "proved": 2, "not_proved": 0, "unknown": 1, "rules_not_stated": 0, "no_obligation": 0 }), "{json}");
+    assert!(v["obligations"].as_array().unwrap().iter().any(|o| o["signal"] == "Shop.capture" && o["verdict"] == "unknown" && o["why"].as_str().unwrap().contains("a loop")), "{json}");
+}
+
+/// The game of site/try/nim/, in a folder of its own.
+fn nim(name: &str) -> std::path::PathBuf {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../site/try/nim/src");
+    let d = std::env::temp_dir().join(format!("soma_prove_t_{}_nim_{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    for f in ["app.cell", "law.lock", "skeleton.lock", "soma.toml", "lois/nim.law", "lib/bot.cell"] {
+        std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+        std::fs::copy(from.join(f), d.join(f)).unwrap();
+    }
+    d
+}
+
+#[test]
+fn a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove() {
+    if !dafny() { eprintln!("skipped: dafny is not installed"); return; }
+    // the honest game: one signal is translated; the two that call another are unknown, rule by rule;
+    // the strategy writes nothing, its frame says so, and it owes no proof
+    let p = nim("honest");
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
+    assert!(out.contains("✓ Table.bot_take keeps \"NIM-07\": proved"), "{out}");
+    for (s, r) in [("take", "NIM-05"), ("take", "NIM-07"), ("quick", "NIM-05"), ("quick", "NIM-07")] {
+        assert!(out.contains(&format!("? Table.{} keeps \"{}\": unknown — not translated: a call of", s, r)), "{out}");
+    }
+    assert!(out.contains("· Table.choose — not translated: a division") && out.contains("it owes no proof"), "{out}");
+    assert!(out.contains("6 obligation(s): 1 proved, 1 not proved, 4 unknown; 1 signal(s) owe none"), "{out}");
+    assert_eq!(code, 1, "{out}");
+    // the cheat: the bot says it takes n and removes n + 1 — its body calls `max` and is not
+    // translated any more. This printed "0 of 0 obligation(s) proved" and left with 0.
+    let p = nim("t7");
+    rewrite(&p, "lib/bot.cell", "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n", "    on bot_take(g, n) {\n        let rest = max(0, remaining(g) - n - 1)\n");
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("? Table.bot_take keeps \"NIM-07\": unknown — not translated: a call of `max`, which this translation does not model"), "{out}");
+    assert!(out.contains("6 obligation(s): 0 proved, 0 not proved, 6 unknown") && out.contains("NOT PROVEN as a whole: 6 obligation(s) unknown"), "{out}");
+    assert!(!out.contains("0 obligation(s)"), "{out}");
+    // a signal that writes nothing itself and calls one that does is not "without obligation"
+    assert!(out.contains("? Table.quick keeps \"NIM-07\": unknown") && !out.contains("· Table.quick"), "{out}");
+    let (json, code) = soma(&p, &["prove", "app.cell", "--json"], true);
+    assert_eq!(code, 3, "{json}");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["proven"], false, "{json}");
+    assert_eq!(v["counts"]["unknown"], 6, "{json}");
+    // every obligation carries one of the verdicts, and they are never mixed
+    for o in v["obligations"].as_array().unwrap() { assert!(["proved", "not proved", "unknown"].contains(&o["verdict"].as_str().unwrap()), "{json}"); }
+    // in a role the answer is the same, and so is the way out
+    let (out, code) = soma(&p, &["--role", "squelette", "verify", "--rules"], true);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("NOT PROVEN as a whole"), "{out}");
 }
 
 #[test]
