@@ -842,6 +842,8 @@ impl<'a> Checker<'a> {
                     self.errors.push(CheckError::Static { kind: "law_lock", message, span: nowhere });
                 }
                 let mut untested: Vec<law::Issue> = Vec::new();
+                // RFC 0014: what `get_status` gives of an entity nothing has moved depends on the edition
+                crate::interpreter::EDITION_2027.store(self.edition().as_str() >= "2027", std::sync::atomic::Ordering::Relaxed);
                 for issue in law::analyse(program, &loaded.laws, &law::tests_beside(&dir)).issues {
                     if issue.warning && issue.message.contains(" has no test: `cell test Name under") { untested.push(issue); continue; }
                     // RFC 0008: what the next edition refuses

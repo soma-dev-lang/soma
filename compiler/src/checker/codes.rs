@@ -170,6 +170,9 @@ const ERROR_KINDS: &[(&str, &str)] = &[
     ("module_foreign_debt", "a signal realizes an action, a term or a rule of another law than its cell's"),
     ("module_link", "a signal calls, or hears an event of, a module its law does not use"),
     ("module_flow", "what the frames show between modules and nothing refuses: a re-entrant flow, a listener that can fail, a copy (reported as the warning W0020 law_warning)"),
+    // RFC 0014
+    ("law_initially", "the skeleton starts an entity elsewhere than the `initially` of the law says"),
+    ("law_initially_unread", "an `initially` that `check` cannot read on an empty memory (reported as the warning W0020 law_warning)"),
 ];
 
 /// Warning classes (the `CheckWarning` variant, snake_case). APPEND ONLY.

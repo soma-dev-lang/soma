@@ -107,6 +107,31 @@ pub struct Rule {
     /// in every state: the rule's monitor is derived from it. (`action` is
     /// empty, `params` holds the one variable.)
     pub always: Option<Formal>,
+    /// RFC 0014: `effect Action(p, n): left(p) == old(left(p)) - n` — what
+    /// holds when the action has happened; at most one per action. A state
+    /// read as it was when the action began is named `old left` (`OLD`).
+    pub effects: Vec<Formal>,
+}
+
+/// The mark of a state read as it was when the action began: `old(left(g))`
+/// is the operand `State("old left", "g")`. No state of a law can hold a
+/// space, so the mark cannot be written by hand.
+pub const OLD: &str = "old ";
+
+/// RFC 0014: `define over(g: Game): Bool = you_won(g) or bot_won(g)` — a
+/// fact made of other facts, unfolded where it is read.
+#[derive(Debug, Clone)]
+pub struct Define {
+    pub name: String,
+    pub param: String,
+    pub entity: String,
+    pub ty: String,
+    /// a Bool define
+    pub cond: Option<Cond>,
+    /// an Int define
+    pub sum: Option<Operand>,
+    pub text: String,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +144,11 @@ pub struct Law {
     pub entities: Vec<Term>,
     pub states: Vec<StateDecl>,
     pub actions: Vec<ActionDecl>,
+    /// RFC 0014: facts made of other facts
+    pub defines: Vec<Define>,
+    /// RFC 0014: `initially g: left(g) == 21` — what holds of an entity
+    /// nothing has touched (`action` is empty, `params` holds the variable)
+    pub initially: Vec<Formal>,
     /// RFC 0008. `uses Account`: the laws this one leans on — (name, line)
     pub uses: Vec<(String, usize)>,
     /// `export entity …`, `export state …`, `export term …`: what other laws may name
@@ -299,7 +329,7 @@ fn formal_tokens(line: &str) -> Result<Vec<F>, String> {
 
 const CLOSED: &str = "a condition is made of `not`, `and`, `or`, parentheses, a state of a parameter (`frozen(h)`) and a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between an Int state or an Int parameter and a number or a parameter, either side a sum of them (`+`, `-`)";
 
-struct CondParser<'a> { t: &'a [F], i: usize }
+struct CondParser<'a> { t: &'a [F], i: usize, defines: &'a [Define], old: bool }
 
 impl CondParser<'_> {
     fn peek(&self) -> Option<&F> { self.t.get(self.i) }
@@ -329,6 +359,20 @@ impl CondParser<'_> {
         if let Some(F::P(op)) = self.peek().cloned() {
             if ["==", "!=", "<", "<=", ">", ">="].contains(&op.as_str()) {
                 self.i += 1;
+                // RFC 0014: `won(g) == (left(g) == 0)` — two conditions that hold together
+                if self.punct("(") && (op == "==" || op == "!=") {
+                    let a = match &left {
+                        Operand::State(s, p) => self.unfold(s, p)?,
+                        _ => return Err(format!("`{} (…)` compares with a condition: on its left stands a Bool state (`won(g) == (left(g) == 0)`) — {}", op, CLOSED)),
+                    };
+                    self.i += 1;
+                    let c = self.or()?;
+                    if !self.punct(")") { return Err(format!("a `(` is not closed — {}", CLOSED)); }
+                    self.i += 1;
+                    let (na, nc) = (Cond::Not(Box::new(a.clone())), Cond::Not(Box::new(c.clone())));
+                    return Ok(if op == "==" { Cond::Or(Box::new(Cond::And(Box::new(a), Box::new(c))), Box::new(Cond::And(Box::new(na), Box::new(nc)))) }
+                              else { Cond::Or(Box::new(Cond::And(Box::new(a), Box::new(nc))), Box::new(Cond::And(Box::new(na), Box::new(c)))) });
+                }
                 let right = self.sum()?;
                 return Ok(Cond::Cmp(left, op, right));
             }
@@ -338,21 +382,38 @@ impl CondParser<'_> {
         }
         match left {
             Operand::Sum(_) => Err(format!("a sum alone is not a condition: compare it (`taken(o) - back(o) >= 0`) — {}", CLOSED)),
-            Operand::State(s, p) => Ok(Cond::Holds(s, p)),
+            Operand::State(s, p) => self.unfold(&s, &p),
             // a bare parameter or number is judged with the declarations (it has no Bool reading)
             other => Ok(Cond::Cmp(other, "bare".to_string(), Operand::Int(0))),
         }
     }
+    /// RFC 0014: a Bool state standing as a condition — itself, or what its
+    /// `define` says of the same entity (`old over(g)`: of each state it reads, as it was).
+    fn unfold(&self, s: &str, p: &str) -> Result<Cond, String> {
+        let (was, base) = match s.strip_prefix(OLD) { Some(b) => (true, b), None => (false, s) };
+        let Some(d) = self.defines.iter().find(|d| d.name == base) else { return Ok(Cond::Holds(s.to_string(), p.to_string())) };
+        let Some(c) = &d.cond else { return Err(format!("`{}({})` stands alone as a condition, and `{}` is defined as an Int: compare it", base, p, base)) };
+        Ok(rename_cond(c, p, was))
+    }
+
     /// RFC 0011: `a + b - c`, flat; one operand alone stays itself
     fn sum(&mut self) -> Result<Operand, String> {
-        let first = self.operand()?;
-        let mut terms = vec![(false, first)];
-        while let Some(F::P(op)) = self.peek().cloned() {
-            if op != "+" && op != "-" { break; }
-            self.i += 1;
-            terms.push((op == "-", self.operand()?));
+        let mut terms: Vec<(bool, Operand)> = Vec::new();
+        let mut minus = false;
+        loop {
+            // RFC 0014: an Int `define` is unfolded into the sum, sign by sign
+            match self.operand()? {
+                Operand::State(s, p) if self.defines.iter().any(|d| d.name == s.strip_prefix(OLD).unwrap_or(&s) && d.sum.is_some()) => {
+                    let (was, base) = match s.strip_prefix(OLD) { Some(b) => (true, b.to_string()), None => (false, s.clone()) };
+                    let d = self.defines.iter().find(|d| d.name == base).unwrap();
+                    let body = rename_operand(d.sum.as_ref().unwrap(), &p, was);
+                    match body { Operand::Sum(ts) => for (m, t) in ts { terms.push((m != minus, t)); }, one => terms.push((minus, one)) }
+                }
+                one => terms.push((minus, one)),
+            }
+            match self.peek().cloned() { Some(F::P(op)) if op == "+" || op == "-" => { self.i += 1; minus = op == "-"; } _ => break }
         }
-        Ok(if terms.len() == 1 { terms.pop().unwrap().1 } else { Operand::Sum(terms) })
+        Ok(if terms.len() == 1 && !terms[0].0 { terms.pop().unwrap().1 } else { Operand::Sum(terms) })
     }
     fn operand(&mut self) -> Result<Operand, String> {
         match self.peek().cloned() {
@@ -364,6 +425,17 @@ impl CondParser<'_> {
             }
             Some(F::Name(n)) if ["forall", "exists", "all", "any", "some"].contains(&n.as_str()) =>
                 Err(format!("`{}` is a quantifier, which a law does not hold: a rule speaks of the parameters of ONE action — {}", n, CLOSED)),
+            // RFC 0014: `old(left(g))` — the state as it was when the action began
+            Some(F::Name(n)) if n == "old" && matches!(self.t.get(self.i + 1), Some(F::P(o)) if o == "(") => {
+                if !self.old { return Err("`old(…)` is read in an `effect` only: it is the state as it was when the action began".to_string()); }
+                let shape = (self.t.get(self.i + 2).cloned(), self.t.get(self.i + 3).cloned(), self.t.get(self.i + 4).cloned(), self.t.get(self.i + 5).cloned(), self.t.get(self.i + 6).cloned());
+                let (Some(F::Name(s)), Some(F::P(o)), Some(F::Name(arg)), Some(F::P(c1)), Some(F::P(c2))) = shape else {
+                    return Err("`old(` is followed by ONE state of a parameter of the action and `)`: `old(left(g))`".to_string());
+                };
+                if o != "(" || c1 != ")" || c2 != ")" { return Err("`old(…)` holds one state of one parameter: `old(left(g))`".to_string()); }
+                self.i += 7;
+                Ok(Operand::State(format!("{}{}", OLD, s), arg))
+            }
             Some(F::Name(n)) => {
                 self.i += 1;
                 if self.punct("(") {
@@ -382,8 +454,27 @@ impl CondParser<'_> {
     }
 }
 
+/// The body of a `define` read of another entity (`p`), and, under `old(…)`, of the states as they were.
+fn rename_operand(o: &Operand, p: &str, was: bool) -> Operand {
+    match o {
+        Operand::State(s, _) => Operand::State(if was && !s.starts_with(OLD) { format!("{}{}", OLD, s) } else { s.clone() }, p.to_string()),
+        Operand::Sum(ts) => Operand::Sum(ts.iter().map(|(m, t)| (*m, rename_operand(t, p, was))).collect()),
+        other => other.clone(),
+    }
+}
+
+fn rename_cond(c: &Cond, p: &str, was: bool) -> Cond {
+    match c {
+        Cond::Not(a) => Cond::Not(Box::new(rename_cond(a, p, was))),
+        Cond::And(a, b) => Cond::And(Box::new(rename_cond(a, p, was)), Box::new(rename_cond(b, p, was))),
+        Cond::Or(a, b) => Cond::Or(Box::new(rename_cond(a, p, was)), Box::new(rename_cond(b, p, was))),
+        Cond::Holds(s, _) => Cond::Holds(if was && !s.starts_with(OLD) { format!("{}{}", OLD, s) } else { s.clone() }, p.to_string()),
+        Cond::Cmp(l, op, r) => Cond::Cmp(rename_operand(l, p, was), op.clone(), rename_operand(r, p, was)),
+    }
+}
+
 /// `Action(p, q): condition` → the formal reading, or what is wrong with it.
-fn parse_requires(toks: &[F], line: usize, raw: &str) -> Result<Formal, String> {
+fn parse_requires(toks: &[F], line: usize, raw: &str, defines: &[Define], old: bool) -> Result<Formal, String> {
     let colon = toks.iter().position(|t| *t == F::P(":".to_string()));
     let (Some(F::Name(action)), Some(colon)) = (toks.first().cloned(), colon) else {
         return Err("`requires` is `requires Action(params): condition` — the `:` separates the action from what it needs: `requires Payment(h, n): not frozen(h)`".to_string());
@@ -395,7 +486,7 @@ fn parse_requires(toks: &[F], line: usize, raw: &str) -> Result<Formal, String> 
     for t in &toks[2..colon - 1] {
         match t { F::Name(p) => params.push(p.clone()), F::P(c) if c == "," => {}, _ => return Err(format!("the parameters of `{}` are names: `{}(h, n)`", action, action)) }
     }
-    let mut p = CondParser { t: &toks[colon + 1..], i: 0 };
+    let mut p = CondParser { t: &toks[colon + 1..], i: 0, defines, old };
     let cond = p.or()?;
     if let Some(rest) = p.peek() {
         let what = match rest { F::Name(n) => format!("`{}`", n), F::P(x) => format!("`{}`", x), F::Num(n) => format!("`{}`", n), F::Text(_) => "a string".to_string() };
@@ -429,6 +520,7 @@ fn check_formal(law: &Law, file: &str) -> Vec<(&'static str, String)> {
     let mut readings: Vec<(&Rule, &Formal, Option<ActionDecl>)> = Vec::new();
     for r in &law.rules {
         if let Some(f) = &r.requires { readings.push((r, f, law.actions.iter().find(|a| a.name == f.action).cloned())); }
+        for f in &r.effects { readings.push((r, f, law.actions.iter().find(|a| a.name == f.action).cloned())); }
         if let Some(f) = &r.always {
             let mut used: Vec<String> = Vec::new();
             cond_states(&f.cond, &mut used);
@@ -438,8 +530,27 @@ fn check_formal(law: &Law, file: &str) -> Vec<(&'static str, String)> {
             }
         }
     }
+    // RFC 0014: `initially` is judged like an `always`; a `define` like a condition over its one parameter
+    let nowhere = Rule { id: String::new(), text: String::new(), about: Vec::new(), source: String::new(), owner: String::new(), law: String::new(), requires: None, always: None, effects: Vec::new() };
+    let define_formals: Vec<(Formal, ActionDecl)> = law.defines.iter().map(|d| {
+        let cond = d.cond.clone().unwrap_or_else(|| Cond::Cmp(d.sum.clone().unwrap_or(Operand::Int(0)), "==".to_string(), Operand::Int(0)));
+        (Formal { action: String::new(), params: vec![d.param.clone()], cond, text: d.text.clone(), line: d.line },
+         ActionDecl { name: format!("define {}", d.name), params: vec![(d.param.clone(), d.entity.clone())], definition: String::new(), line: d.line })
+    }).collect();
+    for (f, a) in &define_formals {
+        if !entity(&a.params[0].1) { out.push(("law_requires_unknown", format!("{}:{}: `{}` is about `{}`, which the law does not declare — add `entity {} \"…\"`", file, f.line, a.name, a.params[0].1, a.params[0].1))); }
+        readings.push((&nowhere, f, Some(a.clone())));
+    }
+    for f in &law.initially {
+        let mut used: Vec<String> = Vec::new();
+        cond_states(&f.cond, &mut used);
+        match used.iter().find_map(|st| law.states.iter().find(|d| &d.name == st)) {
+            Some(first) => readings.push((&nowhere, f, Some(ActionDecl { name: "initially".to_string(), params: vec![(f.params[0].clone(), first.entity.clone())], definition: String::new(), line: f.line }))),
+            None => out.push(("law_requires_unknown", format!("{}:{}: `initially {}: {}` speaks of no state the law declares", file, f.line, f.params[0], f.text))),
+        }
+    }
     for (r, f, action) in &readings {
-        let at = |m: String| ("law_requires_unknown", format!("{}:{}: the rule \"{}\": {}", file, f.line, r.id, m));
+        let at = |m: String| ("law_requires_unknown", if r.id.is_empty() { format!("{}:{}: {}", file, f.line, m) } else { format!("{}:{}: the rule \"{}\": {}", file, f.line, r.id, m) });
         let Some(action) = action else {
             out.push(at(format!("`requires {}(…)` names an action the law does not declare — add `action {}({}) \"…\"` (ask the owner of the law)", f.action, f.action, f.params.iter().map(|p| format!("{}: …", p)).collect::<Vec<_>>().join(", "))));
             continue;
@@ -457,6 +568,7 @@ fn check_formal(law: &Law, file: &str) -> Vec<(&'static str, String)> {
             match c { Cond::Not(a) => walk(a, f), Cond::And(a, b) | Cond::Or(a, b) => { walk(a, f); walk(b, f); } _ => {} }
         }
         let state_of = |s: &str, p: &str, want: &str, problems: &mut Vec<String>| {
+            let s = s.strip_prefix(OLD).unwrap_or(s);
             let Some(decl) = law.states.iter().find(|d| d.name == s) else {
                 problems.push(format!("`{}(…)` is not a state of the law — add `state {}(…): {} \"…\"` (ask the owner of the law)", s, s, want));
                 return;
@@ -516,14 +628,32 @@ pub fn parse_all(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str
 /// One law as written; its formal part is judged by the caller, who knows
 /// what the laws it uses let it see (RFC 0008).
 fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, String)>) {
-    let mut law = Law { name: String::new(), file: file.to_string(), terms: Vec::new(), rules: Vec::new(), entities: Vec::new(), states: Vec::new(), actions: Vec::new(), uses: Vec::new(), exported: BTreeSet::new() };
+    let mut law = Law { name: String::new(), file: file.to_string(), terms: Vec::new(), rules: Vec::new(), entities: Vec::new(), states: Vec::new(), actions: Vec::new(), defines: Vec::new(), initially: Vec::new(), uses: Vec::new(), exported: BTreeSet::new() };
     let mut errors = Vec::new();
     let mut formal: Vec<(&'static str, String)> = Vec::new();
     // the declaration a definition on the next line belongs to
     #[derive(PartialEq)]
     enum Last { None, State, Action }
     let mut last = Last::None;
-    for (n, line) in text.lines().enumerate() {
+    // RFC 0014: a line that starts with `and` or `or` continues the formal line above it
+    let mut joined: Vec<String> = Vec::new();
+    let mut open: Option<usize> = None;
+    for raw in text.lines() {
+        let first = raw.split_whitespace().next().unwrap_or("");
+        let formal = ["requires", "always", "effect", "initially", "define"].contains(&first);
+        if let (Some(i), true) = (open, first == "and" || first == "or") {
+            let head = joined[i].split("//").next().unwrap_or("").trim_end().to_string();
+            joined[i] = format!("{} {}", head, raw.trim());
+            joined.push(String::new());
+            continue;
+        }
+        // a comment between the lines of a condition does not end it
+        if first.starts_with("//") && open.is_some() { joined.push(raw.to_string()); continue; }
+        open = formal.then_some(joined.len());
+        joined.push(raw.to_string());
+    }
+    for (n, line) in joined.iter().map(|l| l.as_str()).enumerate() {
+        let defines: Vec<Define> = law.defines.clone();
         let at = |m: String| format!("{}:{}: {}", file, n + 1, m);
         // RFC 0008: `export` before `entity`, `state` or `term` — other laws may name it
         let (line, export) = match line.trim_start().strip_prefix("export").filter(|r| r.starts_with(char::is_whitespace)) {
@@ -542,7 +672,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
             if !name.is_empty() { law.exported.insert(name); }
         }
         let first = line.split_whitespace().next().unwrap_or("");
-        if ["entity", "state", "action", "requires", "always"].contains(&first) || (line.trim_start().starts_with('"') && last != Last::None) {
+        if ["entity", "state", "action", "requires", "always", "effect", "initially", "define"].contains(&first) || (line.trim_start().starts_with('"') && last != Last::None) {
             let ft = match formal_tokens(line) { Ok(t) => t, Err(m) => { errors.push(at(m)); continue; } };
             let texts: Vec<String> = ft.iter().filter_map(|t| if let F::Text(s) = t { Some(s.clone()) } else { None }).collect();
             let def = texts.first().cloned().unwrap_or_default();
@@ -557,7 +687,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
             }
             last = Last::None;
             let name = match ft.get(1) { Some(F::Name(s)) => s.clone(), _ => String::new() };
-            let taken = law.terms.iter().chain(law.entities.iter()).any(|t| t.name == name) || law.states.iter().any(|s| s.name == name) || law.actions.iter().any(|a| a.name == name);
+            let taken = law.terms.iter().chain(law.entities.iter()).any(|t| t.name == name) || law.states.iter().any(|s| s.name == name) || law.actions.iter().any(|a| a.name == name) || law.defines.iter().any(|d| d.name == name);
             match first {
                 "entity" => {
                     if name.is_empty() || def.trim().is_empty() { errors.push(at("an entity is a name and its definition in one sentence: `entity Holder \"Whoever holds units of the fund.\"`".to_string())); }
@@ -595,6 +725,62 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
                     else if taken { errors.push(at(format!("`{}` is declared twice", name))); }
                     else { law.actions.push(ActionDecl { name, params, definition: def, line: n + 1 }); last = Last::Action; }
                 }
+                // RFC 0014: define name(p: Entity): Bool = condition   |   : Int = sum
+                "define" => {
+                    const SHAPE: &str = "a `define` is a fact made of other facts: `define over(g: Game): Bool = you_won(g) or bot_won(g)` (or `: Int = a(g) + b(g)`)";
+                    let shape = (ft.get(2), ft.get(3), ft.get(4), ft.get(5), ft.get(6), ft.get(7), ft.get(8), ft.get(9));
+                    let (Some(F::P(o)), Some(F::Name(param)), Some(F::P(c1)), Some(F::Name(entity)), Some(F::P(c)), Some(F::P(c2)), Some(F::Name(ty)), Some(F::P(eq))) = shape else {
+                        formal.push(("law_condition", at(SHAPE.to_string())));
+                        continue;
+                    };
+                    if o != "(" || c1 != ":" || c != ")" || c2 != ":" || eq != "=" || name.is_empty() { formal.push(("law_condition", at(SHAPE.to_string()))); continue; }
+                    if taken { errors.push(at(format!("`{}` is declared twice", name))); continue; }
+                    let text = line.split_once('=').map(|(_, c)| c.split("//").next().unwrap_or("").trim().to_string()).unwrap_or_default();
+                    let mut p = CondParser { t: &ft[10..], i: 0, defines: &defines, old: false };
+                    // it reads what is declared above it: itself is not, so a `define` cannot turn in a circle
+                    let reads_itself = ft[10..].iter().any(|t| matches!(t, F::Name(x) if x == &name));
+                    if reads_itself { formal.push(("law_condition", at(format!("the `define` of `{}` reads `{}`: a `define` reads the states and the `define`s declared above it, never itself", name, name)))); continue; }
+                    let made = match ty.as_str() {
+                        "Bool" => p.or().map(|c| (Some(c), None)),
+                        "Int" => p.sum().map(|o| (None, Some(o))),
+                        other => Err(format!("`{}` is defined as `{}`: a fact of the law is `Bool` or `Int`", name, other)),
+                    };
+                    match made {
+                        Ok((cond, sum)) if p.peek().is_none() => law.defines.push(Define { name, param: param.clone(), entity: entity.clone(), ty: ty.clone(), cond, sum, text, line: n + 1 }),
+                        Ok(_) => formal.push(("law_condition", at(format!("the `define` of `{}` does not end where it should — {}", name, CLOSED)))),
+                        Err(m) => formal.push(("law_condition", at(format!("the `define` of `{}`: {}", name, m)))),
+                    }
+                }
+                // RFC 0014: initially <var> : <condition>
+                "initially" => {
+                    let (Some(F::Name(var)), Some(F::P(colon))) = (ft.get(1).cloned(), ft.get(2).cloned()) else {
+                        formal.push(("law_condition", at("`initially` names the entity it speaks of, then what holds of one nothing has touched: `initially g: left(g) == 21`".to_string())));
+                        continue;
+                    };
+                    if colon != ":" { formal.push(("law_condition", at(format!("`initially {}` is followed by `:` and what holds: `initially {}: left({}) == 21`", var, var, var)))); continue; }
+                    let mut p = CondParser { t: &ft[3..], i: 0, defines: &defines, old: false };
+                    match p.or() {
+                        Ok(cond) if p.peek().is_none() => {
+                            let text = line.trim_start().strip_prefix("initially").unwrap_or("").split("//").next().unwrap_or("").trim().to_string();
+                            law.initially.push(Formal { action: String::new(), params: vec![var], cond, text, line: n + 1 });
+                        }
+                        Ok(_) => formal.push(("law_condition", at(format!("the condition of `initially` does not end where it should — {}", CLOSED)))),
+                        Err(m) => formal.push(("law_condition", at(format!("`initially`: {}", m)))),
+                    }
+                }
+                // RFC 0014: effect Action(params): condition, which may read old(state(p))
+                "effect" => {
+                    let Some(rule) = law.rules.last_mut() else {
+                        errors.push(at("`effect` belongs to a rule: write it under a `rule` line".to_string()));
+                        continue;
+                    };
+                    let raw = line.trim_start().strip_prefix("effect").unwrap_or("");
+                    match parse_requires(&ft[1..], n + 1, raw, &defines, true) {
+                        Ok(f) if rule.effects.iter().any(|e| e.action == f.action) => errors.push(at(format!("the rule \"{}\" has two `effect` of `{}`: join them with `and`, or write two rules", rule.id, f.action))),
+                        Ok(f) => rule.effects.push(f),
+                        Err(m) => formal.push(("law_condition", at(format!("the rule \"{}\": {}", rule.id, m.replace("`requires` is `requires Action(params): condition` — the `:` separates the action from what it needs: `requires Payment(h, n): not frozen(h)`", "`effect` is `effect Action(params): condition` — what holds when the action has happened: `effect Move(g, n): left(g) == old(left(g)) - n`").replace("the action of a `requires`", "the action of an `effect`").replace("`requires ", "`effect "))))),
+                    }
+                }
                 "always" => {
                     let Some(rule) = law.rules.last_mut() else {
                         errors.push(at("`always` belongs to a rule: write it under a `rule` line".to_string()));
@@ -610,7 +796,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
                         formal.push(("law_condition", at(format!("the rule \"{}\": `always {}` is followed by `:` and what holds: `always {}: refunded({}) <= captured({})`", rule.id, var, var, var, var))));
                         continue;
                     }
-                    let mut p = CondParser { t: &ft[3..], i: 0 };
+                    let mut p = CondParser { t: &ft[3..], i: 0, defines: &defines, old: false };
                     match p.or() {
                         Ok(cond) if p.peek().is_none() => {
                             let text = line.trim_start().strip_prefix("always").unwrap_or("").split("//").next().unwrap_or("").trim().to_string();
@@ -627,7 +813,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
                     };
                     if rule.requires.is_some() { errors.push(at(format!("the rule \"{}\" has two `requires`: a rule has one formal reading — join them with `and`, or write two rules", rule.id))); continue; }
                     let raw = line.trim_start().strip_prefix("requires").unwrap_or("");
-                    match parse_requires(&ft[1..], n + 1, raw) {
+                    match parse_requires(&ft[1..], n + 1, raw, &defines, false) {
                         Ok(f) => rule.requires = Some(f),
                         Err(m) => formal.push(("law_condition", at(format!("the rule \"{}\": {}", rule.id, m)))),
                     }
@@ -665,7 +851,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
             "rule" => match (strs.first(), strs.get(1)) {
                 (Some(id), Some(text)) if !id.trim().is_empty() && !text.trim().is_empty() => {
                     if law.rules.iter().any(|r| &r.id == *id) { errors.push(at(format!("the rule \"{}\" is declared twice", id))); }
-                    else { law.rules.push(Rule { id: (*id).clone(), text: (*text).clone(), about: Vec::new(), source: String::new(), owner: String::new(), law: String::new(), requires: None, always: None }); }
+                    else { law.rules.push(Rule { id: (*id).clone(), text: (*text).clone(), about: Vec::new(), source: String::new(), owner: String::new(), law: String::new(), requires: None, always: None, effects: Vec::new() }); }
                 }
                 _ => errors.push(at("a rule is an identifier and a sentence: `rule \"SAN-02\" \"Aucun paiement vers un porteur bloqué\"`".to_string())),
             },
@@ -682,7 +868,7 @@ fn parse_text(file: &str, text: &str) -> (Law, Vec<String>, Vec<(&'static str, S
                     _ => errors.push(at(format!("`{}` is followed by a string: `{} \"…\"`", head, head))),
                 }
             }
-            other => errors.push(at(format!("`{}` is not a word of a law — a law has `law`, `uses`, `term`, `entity`, `state`, `action`, `rule` (`export` before the first three), and under a rule `about`, `source`, `owner`, `requires`; it names no cell, no handler and no test", other))),
+            other => errors.push(at(format!("`{}` is not a word of a law — a law has `law`, `uses`, `term`, `entity`, `state`, `action`, `rule` (`export` before the first three), and under a rule `about`, `source`, `owner`, `requires`, `always`, `effect`; outside a rule `define` and `initially`; it names no cell, no handler and no test", other))),
         }
     }
     if law.name.is_empty() { errors.push(format!("{}: the file does not name its law: start it with `law Name`", file)); }
@@ -1272,7 +1458,13 @@ pub struct Monitor {
 
 /// The monitors of the program's laws — one per rule with an `always` whose
 /// states are all mapped.
-pub fn monitors(program: &Program, laws: &[Law]) -> Vec<Monitor> {
+pub fn monitors(program: &Program, laws: &[Law]) -> Vec<Monitor> { monitors_and_starts(program, laws).0 }
+
+/// RFC 0014: each `initially` of the laws, read through the `maps` like a
+/// rule (`rule` is `initially <condition>`), and those a `maps` is missing for.
+pub fn starts(program: &Program, laws: &[Law]) -> (Vec<Monitor>, Vec<String>) { let (_, s, m) = monitors_and_starts(program, laws); (s, m) }
+
+fn monitors_and_starts(program: &Program, laws: &[Law]) -> (Vec<Monitor>, Vec<Monitor>, Vec<String>) {
     let mut maps: BTreeMap<String, (String, String, Spanned<Expr>)> = BTreeMap::new();
     fn collect(cells: &[Spanned<CellDef>], maps: &mut BTreeMap<String, (String, String, Spanned<Expr>)>) {
         for c in cells {
@@ -1311,7 +1503,134 @@ pub fn monitors(program: &Program, laws: &[Law]) -> Vec<Monitor> {
             maps: used.iter().filter_map(|st| maps.get(st).map(|(cell, param, expr)| (st.clone(), cell.clone(), param.clone(), crate::ast::render_expr(&expr.node)))).collect(),
         });
     }
-    out
+    let (mut starts, mut unmapped) = (Vec::new(), Vec::new());
+    for f in laws.iter().flat_map(|l| l.initially.iter()) {
+        let form = format!("initially {}", f.text);
+        let Some(cond) = build(&f.cond, &maps) else { unmapped.push(form); continue };
+        let mut used: Vec<String> = Vec::new();
+        cond_states(&f.cond, &mut used);
+        starts.push(Monitor {
+            rule: form.clone(), sentence: "what holds of an entity nothing has touched".to_string(), source: String::new(), form, var: f.params[0].clone(), cond,
+            maps: used.iter().filter_map(|st| maps.get(st).map(|(cell, param, expr)| (st.clone(), cell.clone(), param.clone(), crate::ast::render_expr(&expr.node)))).collect(),
+        });
+    }
+    (out, starts, unmapped)
+}
+
+/// What an expression of a `maps` gives on a memory where nothing is stored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StartValue { Int(i64), Bool(bool), Str(String), Unit }
+
+impl std::fmt::Display for StartValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self { StartValue::Int(n) => write!(f, "{}", n), StartValue::Bool(b) => write!(f, "{}", b), StartValue::Str(s) => write!(f, "\"{}\"", s), StartValue::Unit => write!(f, "()") }
+    }
+}
+
+/// RFC 0014 §2: a `maps` read of an entity nothing has touched. `slot.get(k)`
+/// finds nothing; `get_status(k)` gives the initial state of the machine in
+/// edition 2026 and `()` from edition 2027 on, as the interpreter does.
+/// `None`: the expression reads its key otherwise, or calls a signal — what
+/// it gives is not known here, and is not guessed.
+pub fn start_value(e: &Expr, param: &str, initial: Option<&str>) -> Option<StartValue> {
+    use StartValue as V;
+    let key = |a: &Spanned<Expr>| matches!(&a.node, Expr::Ident(k) if k == param);
+    Some(match e {
+        Expr::Literal(Literal::Int(n)) => V::Int(*n),
+        Expr::Literal(Literal::Bool(b)) => V::Bool(*b),
+        Expr::Literal(Literal::String(t)) => V::Str(t.clone()),
+        Expr::Literal(Literal::Unit) => V::Unit,
+        Expr::MethodCall { target, method, args } if method == "get" && args.len() == 1 && key(&args[0]) && matches!(target.node, Expr::Ident(_)) => V::Unit,
+        Expr::FnCall { name, args } if name == "_coalesce" && args.len() == 2 => match start_value(&args[0].node, param, initial)? { V::Unit => start_value(&args[1].node, param, initial)?, v => v },
+        Expr::FnCall { name, args } if name == "get_status" && args.len() == 1 && key(&args[0]) => {
+            if crate::interpreter::EDITION_2027.load(std::sync::atomic::Ordering::Relaxed) { V::Unit } else { V::Str(initial?.to_string()) }
+        }
+        Expr::Not(a) => match start_value(&a.node, param, initial)? { V::Bool(b) => V::Bool(!b), _ => return None },
+        Expr::CmpOp { left, op, right } => {
+            let (l, r) = (start_value(&left.node, param, initial)?, start_value(&right.node, param, initial)?);
+            match (op, &l, &r) {
+                (CmpOp::Eq, _, _) => V::Bool(l == r),
+                (CmpOp::Ne, _, _) => V::Bool(l != r),
+                (CmpOp::Lt, V::Int(a), V::Int(b)) => V::Bool(a < b),
+                (CmpOp::Le, V::Int(a), V::Int(b)) => V::Bool(a <= b),
+                (CmpOp::Gt, V::Int(a), V::Int(b)) => V::Bool(a > b),
+                (CmpOp::Ge, V::Int(a), V::Int(b)) => V::Bool(a >= b),
+                _ => return None,
+            }
+        }
+        Expr::BinaryOp { left, op, right } => {
+            let (l, r) = (start_value(&left.node, param, initial)?, start_value(&right.node, param, initial)?);
+            match (op, l, r) {
+                (crate::ast::BinOp::Add, V::Int(a), V::Int(b)) => V::Int(a.checked_add(b)?),
+                (crate::ast::BinOp::Sub, V::Int(a), V::Int(b)) => V::Int(a.checked_sub(b)?),
+                (crate::ast::BinOp::Mul, V::Int(a), V::Int(b)) => V::Int(a.checked_mul(b)?),
+                (crate::ast::BinOp::And, V::Bool(a), V::Bool(b)) => V::Bool(a && b),
+                (crate::ast::BinOp::Or, V::Bool(a), V::Bool(b)) => V::Bool(a || b),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// A clause of `initially` on the empty memory: what it gives (`None`: not
+/// known), the clause as the law says it, and each state it reads with what
+/// the skeleton starts it at.
+fn start_clauses(c: &GuardCond, var: &str, initial_of: &dyn Fn(&str) -> Option<String>, out: &mut Vec<(Option<bool>, String, Vec<(String, Option<StartValue>, String)>)>) {
+    if let GuardCond::And(a, b) = c { start_clauses(a, var, initial_of, out); start_clauses(b, var, initial_of, out); return; }
+    use StartValue as V;
+    fn operand(o: &GuardOperand, initial_of: &dyn Fn(&str) -> Option<String>, read: &mut Vec<(String, Option<StartValue>, String)>) -> Option<StartValue> {
+        match o {
+            GuardOperand::Int(n) => Some(V::Int(*n)),
+            GuardOperand::Str(t) => Some(V::Str(t.clone())),
+            GuardOperand::Param(_) => None,
+            GuardOperand::State { name, cell, param, expr, .. } => {
+                let v = start_value(&expr.node, param, initial_of(cell).as_deref());
+                if !read.iter().any(|(n, _, _)| n == name) { read.push((name.clone(), v.clone(), format!("maps {}({}) = {}", name, param, crate::ast::render_expr(&expr.node)))); }
+                v
+            }
+            GuardOperand::Sum(ts) => {
+                let mut total: i64 = 0;
+                let mut known = true;
+                for (minus, t) in ts { match operand(t, initial_of, read) { Some(V::Int(n)) => total = if *minus { total.checked_sub(n)? } else { total.checked_add(n)? }, _ => known = false } }
+                known.then_some(V::Int(total))
+            }
+        }
+    }
+    fn judge(c: &GuardCond, initial_of: &dyn Fn(&str) -> Option<String>, read: &mut Vec<(String, Option<StartValue>, String)>) -> Option<bool> {
+        match c {
+            GuardCond::Not(a) => judge(a, initial_of, read).map(|b| !b),
+            GuardCond::And(a, b) => { let (x, y) = (judge(a, initial_of, read), judge(b, initial_of, read)); match (x, y) { (Some(false), _) | (_, Some(false)) => Some(false), (Some(true), Some(true)) => Some(true), _ => None } }
+            GuardCond::Or(a, b) => { let (x, y) = (judge(a, initial_of, read), judge(b, initial_of, read)); match (x, y) { (Some(true), _) | (_, Some(true)) => Some(true), (Some(false), Some(false)) => Some(false), _ => None } }
+            GuardCond::Holds(o) => match operand(o, initial_of, read) { Some(V::Bool(b)) => Some(b), _ => None },
+            GuardCond::Cmp(l, op, r) => {
+                let (a, b) = (operand(l, initial_of, read), operand(r, initial_of, read));
+                match (a?, b?) {
+                    (V::Int(a), V::Int(b)) => Some(match op.as_str() { "==" => a == b, "!=" => a != b, "<" => a < b, "<=" => a <= b, ">" => a > b, ">=" => a >= b, _ => return None }),
+                    (a, b) => match op.as_str() { "==" => Some(a == b), "!=" => Some(a != b), _ => None },
+                }
+            }
+        }
+    }
+    fn show(c: &GuardCond, var: &str) -> String {
+        fn op(o: &GuardOperand, var: &str) -> String {
+            match o {
+                GuardOperand::Int(n) => n.to_string(), GuardOperand::Str(t) => format!("\"{}\"", t), GuardOperand::Param(p) => p.clone(),
+                GuardOperand::State { name, .. } => format!("{}({})", name, var),
+                GuardOperand::Sum(ts) => ts.iter().enumerate().map(|(i, (m, t))| format!("{}{}", if *m { "- " } else if i > 0 { "+ " } else { "" }, op(t, var))).collect::<Vec<_>>().join(" "),
+            }
+        }
+        match c {
+            GuardCond::Not(a) => format!("not {}", show(a, var)),
+            GuardCond::And(a, b) => format!("({} and {})", show(a, var), show(b, var)),
+            GuardCond::Or(a, b) => format!("({} or {})", show(a, var), show(b, var)),
+            GuardCond::Holds(o) => op(o, var),
+            GuardCond::Cmp(l, o, r) => format!("{} {} {}", op(l, var), o, op(r, var)),
+        }
+    }
+    let mut read = Vec::new();
+    let verdict = judge(c, initial_of, &mut read);
+    out.push((verdict, show(c, var), read));
 }
 
 /// `soma law --map`: the correspondence between the law and the program,
@@ -2004,6 +2323,38 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
         }
     }
 
+    // RFC 0014 §2: `initially` against the skeleton — the `maps` read on a memory where nothing is stored
+    {
+        fn machine_of(cells: &[Spanned<CellDef>], name: &str) -> Option<String> {
+            for c in cells {
+                if c.node.name == name { return c.node.sections.iter().find_map(|x| match &x.node { Section::State(sm) => Some(sm.initial.clone()), _ => None }); }
+                for x in &c.node.sections { if let Section::Interior(i) = &x.node { if let Some(m) = machine_of(&i.cells, name) { return Some(m); } } }
+            }
+            None
+        }
+        let initial_of = |cell: &str| machine_of(&program.cells, cell);
+        let spans = maps_reading(program);
+        let (starts, _) = starts(program, laws);
+        for m in &starts {
+            let mut clauses = Vec::new();
+            start_clauses(&m.cond, &m.var, &initial_of, &mut clauses);
+            for (verdict, clause, read) in clauses {
+                let span = read.first().and_then(|(st, _, _)| spans.iter().find(|(_, s, _, _)| s == st)).map(|(_, _, sp, _)| *sp).unwrap_or(none);
+                let seen = read.iter().map(|(st, v, how)| match v {
+                    Some(v) => format!("the skeleton starts `{}` at {} (`{}`)", st, v, how),
+                    None => format!("what `{}` gives where nothing is stored is not read here (`{}`: it reads its key otherwise than as the key of a slot or of the machine, or it calls a signal)", st, how),
+                }).collect::<Vec<_>>().join("; ");
+                match verdict {
+                    Some(true) => {}
+                    Some(false) => report.issues.push(Issue { kind: "law_initially", warning: false, span,
+                        message: format!("`initially {}: {}` does not hold of an entity nothing has touched: {} — the law says where an entity starts and the skeleton starts it elsewhere: change the default of the `maps` (or the initial state of the machine), or ask the owner of the law", m.var, clause, seen) }),
+                    None => report.issues.push(Issue { kind: "law_initially_unread", warning: true, span,
+                        message: format!("`initially {}: {}` is not judged by `check`: {} — `soma verify --rules` proves it of the memory before any call", m.var, clause, seen) }),
+                }
+            }
+        }
+    }
+
     // the tests: those of the project's files, and those of this program
     let mut tested: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (id, names) in tests_beside {
@@ -2058,6 +2409,11 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
             if !by_rule && cells.iter().find(|v| v.name == r.cell).and_then(|v| v.of.as_ref()).is_some_and(|m| m != &rule.law) { continue; }
             let who = format!("{}.{}", r.cell, r.signal);
             if formal.is_none() && rule.always.is_some() { continue; }   // served by its monitor
+            // RFC 0014: a rule that says what the action changes is served by the control derived from its `effect`
+            if rule.effects.iter().any(|e| r.bindings.iter().any(|(a, _)| a == &e.action)) {
+                if !status.served.iter().any(|(w, _)| w == &who) { status.served.push((who.clone(), "derived")); }
+                if !formal.is_some_and(|f| r.bindings.iter().any(|(a, _)| a == &f.action)) { continue; }
+            }
             if let Some(f) = formal {
                 if r.proved.contains(&rule.id) {
                     if !status.served.iter().any(|(w, _)| w == &who) { status.served.push((who, "proved")); }
@@ -2159,6 +2515,7 @@ fn rule_block(s: &RuleStatus, laws: &[Law], realizations: &[Realization], full: 
     if !s.rule.owner.is_empty() { out.push_str(&format!("             owner    {}\n", s.rule.owner)); }
     if !s.rule.about.is_empty() { out.push_str(&format!("             about    {}\n", s.rule.about.join(", "))); }
     if let Some(f) = &s.rule.requires { out.push_str(&format!("             formal   requires {}({}): {}\n", f.action, f.params.join(", "), f.text)); }
+    for f in &s.rule.effects { out.push_str(&format!("             formal   effect {}({}): {}\n", f.action, f.params.join(", "), f.text)); }
     if let Some(f) = &s.rule.always { out.push_str(&format!("             formal   always {}\n", f.text)); }
     else { out.push_str("             monitor  none: the rule says nothing that always holds (`always p: …`) — `soma refute` cannot judge it\n"); }
     // RFC 0008: the laws the rule touches

@@ -109,6 +109,17 @@ impl World<'_> {
         Ok(format!("(if {k} in {f} then {f}[{k}] else {i})", k = key, f = field, i = dafny_string(initial)))
     }
 
+    /// What `get_status(key)` READS. A machine nothing has moved is in its
+    /// initial state — `status`, which `transition` goes by — but from
+    /// edition 2027 on `get_status` gives `()` for it, which equals no state:
+    /// the model reads `"()"`, a name no state can have.
+    fn read_status(&self, cell: &str, key: &str) -> R<String> {
+        if !crate::interpreter::EDITION_2027.load(std::sync::atomic::Ordering::Relaxed) { return self.status(cell, key); }
+        let (field, _, _) = self.machines.get(cell).ok_or_else(|| format!("`get_status` in `{}`, which has no state machine", cell))?;
+        self.touched.borrow_mut().insert(field.clone());
+        Ok(format!("(if {k} in {f} then {f}[{k}] else \"()\")", k = key, f = field))
+    }
+
     fn call(&self, cell: &str, name: &str, args: &[ast::Spanned<Expr>], from: &str) -> R<String> {
         let who = format!("{}.{}", cell, name);
         if !self.queries.contains(&who) {
@@ -152,7 +163,7 @@ impl World<'_> {
                 let Some((f, k)) = self.lookup(&args[0].node, cell)? else { return Err("`??` on something else than `slot.get(key)`".to_string()) };
                 format!("(if {k} in {f} then {f}[{k}] else {d})", k = k, f = f, d = self.expr(&args[1].node, cell)?)
             }
-            Expr::FnCall { name, args } if name == "get_status" && args.len() == 1 => self.status(cell, &self.expr(&args[0].node, cell)?)?,
+            Expr::FnCall { name, args } if name == "get_status" && args.len() == 1 => self.read_status(cell, &self.expr(&args[0].node, cell)?)?,
             Expr::FnCall { name, args } => self.call(cell, name, args, cell)?,
             Expr::MethodCall { target, method, args } => {
                 if let Expr::Ident(other) = &target.node {
@@ -515,7 +526,7 @@ pub struct Model {
 }
 
 /// The Dafny model of the program and of what its law says always holds.
-pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool, memory: bool) -> Model {
+pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool, memory: bool, starts: &(Vec<law::Monitor>, Vec<String>)) -> Model {
     let mut w = World { program, slots: BTreeMap::new(), machines: BTreeMap::new(), queries: BTreeSet::new(), records: BTreeMap::new(),
         touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new(), state_key: BTreeMap::new(), frame, writes: Default::default(),
         methods: BTreeMap::new(), quiet: BTreeMap::new(), tries: Default::default(), calls: Default::default(), any: Default::default() };
@@ -741,8 +752,27 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
     // rule of every state the program reaches only if it holds where the
     // program starts: a memory where nothing is stored yet and every machine
     // is in its initial state. One lemma per rule and per invariant.
+    let mut at_start: Vec<(String, String)> = invs.clone();
+    for m in &starts.0 {
+        let mut used = Vec::new();
+        states_of(&m.cond, &mut used);
+        if let Some(missing) = used.iter().find(|s| !states_ok.contains(*s)) { rules_left_out.push((m.rule.clone(), format!("its state `{}` could not be written", missing))); continue; }
+        let entity = used.first().and_then(|s| state_decl(s)).map(|d| entity_ty(&d.entity)).unwrap_or_else(|| "string".to_string());
+        w.touched.borrow_mut().clear();
+        match w.guard(&m.cond) {
+            Ok(g) => {
+                let name = format!("Initially_{}", at_start.len());
+                let fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
+                out.push_str(&format!("// {} — {}\nghost predicate {}({}) {{ forall {}: {} :: {} }}\n", m.rule, m.sentence, name, w.params_of(&fields).join(", "), ident(&m.var), entity, g));
+                at_start.push((m.rule.clone(), format!("{}({})", name, fields.join(", "))));
+                w.takes.insert(name, fields);
+            }
+            Err(e) => rules_left_out.push((m.rule.clone(), e)),
+        }
+    }
+    for form in &starts.1 { rules_left_out.push((form.clone(), "one of its states has no `maps`".to_string())); }
     let mut starts: Vec<(String, usize)> = Vec::new();
-    for (rule, p) in &invs {
+    for (rule, p) in &at_start {
         let name = p.split('(').next().unwrap_or("").to_string();
         let empty: Vec<&str> = w.takes.get(&name).map(|f| f.iter().map(|_| "map[]").collect()).unwrap_or_default();
         out.push_str(&format!("lemma Start_{}()\n", name));
@@ -986,6 +1016,8 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
         stop(format!("nothing to prove{}: a rule is proven when it says what always holds (`always p: …`) and each of its states is mapped", rule.map(|r| format!(" for the rule \"{}\"", r)).unwrap_or_default()));
     }
     let hints = hints_of(&root);
+    // RFC 0014: what the law says of an entity nothing has touched, proved of the memory before any call
+    let starts = if rule.is_none() { law::starts(&program, &loaded.laws) } else { (Vec::new(), Vec::new()) };
     let dir = emit.cloned().unwrap_or_else(|| std::env::temp_dir().join(format!("soma_prove_{}", std::process::id())));
     if let Err(e) = std::fs::create_dir_all(&dir) { stop(format!("cannot write {}: {}", dir.display(), e)); }
     let file = dir.join("Program.dfy");
@@ -1001,7 +1033,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             }
         }
     };
-    let mut m = model(&program, &loaded.laws, &monitors, &hints, false, rule.is_none());
+    let mut m = model(&program, &loaded.laws, &monitors, &hints, false, rule.is_none(), &starts);
     let (judged, raw) = judge(&m);
     let (mut failed, mut other_errors, direct) = read_answer(&m, &raw);
     // An obligation the solver did not carry over a write: asked again with
@@ -1010,7 +1042,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
     // The second answer is kept only if it loses nothing and proves more.
     let mut framed = false;
     if judged && !failed.is_empty() {
-        let m2 = model(&program, &loaded.laws, &monitors, &hints, true, rule.is_none());
+        let m2 = model(&program, &loaded.laws, &monitors, &hints, true, rule.is_none(), &starts);
         let (_, raw2) = judge(&m2);
         let (failed2, others2, direct2) = read_answer(&m2, &raw2);
         if others2 == 0 && (failed2.len() < failed.len() || direct2 < direct) && failed2.keys().all(|k| failed.contains_key(k)) {
