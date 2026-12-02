@@ -80,6 +80,12 @@ that `realizes` the action.
 - When the body ends by a way out that keeps its writes, each effect is
   judged. One that does not hold is a refusal of kind `law`: every write
   of the signal is undone, the caller sees what it sees of a guard.
+- **The entities a signal names** are the arguments of its action whose
+  parameter the law declares of an entity (`g: Game`). An `Int`, a
+  `String`, an argument of the signal the action does not take, name
+  nothing. A key is held state by state: a `Game` "a" and a `Holder` "a"
+  are two entities, and naming the holder does not open the states of the
+  game at that key.
 - **The keys written.** The transaction of a signal knows the keys it
   wrote and the machines it moved (it can undo them). When a signal ends,
   for each key written in a slot a `maps` reads, and each machine moved,
@@ -92,13 +98,13 @@ that `realizes` the action.
 - A refused effect names the rule and the clause — one control per clause
   joined by `and` — and shows each state it read, now and as it was:
   ``rule "NIM-08" (…): when it ends, `left(g) == old(left(g)) - n` must
-  hold — left is 19, left was 21``.
+  hold — left is 19, left was 21, the effect asks 18``. The rule is named
+  once, then its clauses.
 - The control of the keys written is on from the first `effect` in the
   laws of the program; a program whose law has none runs as before. It
   holds the keys of Map slots and the moves of machines (what the journal
   can undo by key). A `List` slot has no key: what a state reads of one is
-  not held. An entity "the arguments name" is a key equal to the text of
-  an argument of the signal.
+  not held.
 - What an effect does not say of a state is not constrained at run time.
   There is NO implicit frame: the proof on the law (§4) then answers `not
   stated` for a rule that reads that state. The author writes
@@ -145,17 +151,29 @@ undone, the caller goes on and reads `.error`, as measured for a guard.
   action and every `effect` of the action imply the rule after.
 
 Verdict per rule: `proved on the law`, `not proved` (naming the action
-whose step fails, or the base), `not stated` (an action has no effect that
-says anything of a state the rule reads — named, with the state).
+whose step fails, or the base), `not stated` (the step of an action fails
+and no effect of it says anything of a state the rule reads — named, with
+the state; or the law has no `initially`). Exit 0 all proved, 1 one not
+proved, 2 no Dafny, 3 none failed and one not stated.
+
+The model: a state is a function of its entity, before and after; an
+action's parameters are any values, two of them possibly the same entity.
+The rules are one induction: each is proved with the others as hypothesis
+"before", in the largest set that stands; a rule that falls leaves the
+set and the rest is asked again (`it needs a rule that is itself not
+proved`).
 
 The step is about ONE entity: the one the action names. For any other
 entity the proof leans on "the action leaves its states alone", which
 case 5 cannot state in the law. It is printed with the verdict, and it is
 `held at run time` by the control of the keys written (§3).
 
-A proof by nothing is not a proof: an `initially` that cannot hold, and an
-action whose `requires` can never hold together (`never enabled`), are
-reported as such instead of proving every rule. A `define` cannot turn in
+A proof by nothing is not a proof: an `initially` that cannot hold, an
+action whose `requires` can never hold together (`never enabled`), and one
+whose `effect`s cannot hold with them (`can never end`) are reported as
+such instead of proving every rule. Each is a lemma `ensures false` the
+solver is expected NOT to prove — so a time limit there counts as "can
+hold". A `define` cannot turn in
 a circle (§1), so the unfolding ends.
 
 `/try` runs without a solver: the page shows a verdict computed when the
@@ -173,10 +191,13 @@ by a `silent` one (held). E0138 asks exactly that of the cells under a
 skeleton. It does not ask it of a plain cell, nor of a cell that writes
 the slot of another. So:
 
-- the status in `soma law` is `held` — `proved on the law, held on the
-  code by derived controls` — and never `proven`;
-- the line under it names the perimeter: the cells that are not under a
-  skeleton and write a slot a `maps` reads, if any, by name;
+- `soma law --prove` prints, under each rule proved on the law, `on the
+  code: held` — or `not held` and why: a state no `maps` reads, an action
+  no signal realizes yet, a law that says no `effect`. Never `proven`.
+  The table of `soma law` is unchanged: it runs no solver, and a status
+  that needs one does not belong in it;
+- the last line names what is outside: a write made in a test cell or by
+  a handler run at start, and what a state reads of a `List` slot;
 - `soma verify --rules` remains the proof on the code itself, and says
   `proved`.
 

@@ -644,7 +644,7 @@ impl Parser {
         let end = self.peek_span();
         self.expect(Token::RBrace)?;
         Ok(Spanned::new(
-            CellDef { of: None, law_guards: vec![], law_effects: vec![], maps: vec![], under: vec![], kind: CellKind::Flesh, name, type_params: vec![], sections, agent_model: None, agent_skill: None, skeleton: false, nominal: None, nominal_where: None },
+            CellDef { of: None, law_guards: vec![], law_effects: vec![], law_named: vec![], law_states: vec![], maps: vec![], under: vec![], kind: CellKind::Flesh, name, type_params: vec![], sections, agent_model: None, agent_skill: None, skeleton: false, nominal: None, nominal_where: None },
             start.merge(end),
         ))
     }
@@ -1022,7 +1022,7 @@ impl Parser {
                 Some(self.parse_expr()?)
             } else { None };
             return Ok(Spanned::new(
-                CellDef { of: None, law_guards: vec![], law_effects: vec![], maps: vec![], under: vec![], kind, name, type_params, sections: vec![], agent_model: None, agent_skill: None, skeleton, nominal: Some(base), nominal_where: bound },
+                CellDef { of: None, law_guards: vec![], law_effects: vec![], law_named: vec![], law_states: vec![], maps: vec![], under: vec![], kind, name, type_params, sections: vec![], agent_model: None, agent_skill: None, skeleton, nominal: Some(base), nominal_where: bound },
                 start.merge(self.prev_span()),
             ));
         }
@@ -1173,7 +1173,7 @@ impl Parser {
                 nominal_where: None,
                 under,
                 maps,
-                law_guards: vec![], law_effects: vec![],
+                law_guards: vec![], law_effects: vec![], law_named: vec![], law_states: vec![],
                 of,
             },
             start.merge(end),

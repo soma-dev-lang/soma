@@ -129,6 +129,11 @@ pub struct CellDef {
     /// clause, judged when the signal ends. A state named `old …` is read
     /// when the signal is entered.
     pub law_effects: Vec<LawGuard>,
+    /// RFC 0014: the entities a signal names — (signal, entity of the law,
+    /// the argument of its action whose parameter is of that entity)
+    pub law_named: Vec<(String, String, GuardOperand)>,
+    /// RFC 0014: (state, entity) for the states this cell maps
+    pub law_states: Vec<(String, String)>,
     /// `skeleton Invoices of Invoice { … }` (RFC 0008): the law — the module —
     /// this cell realizes.
     pub of: Option<String>,

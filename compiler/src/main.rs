@@ -357,6 +357,9 @@ enum Commands {
         /// Do not run the tests and the refutations the project keeps (the table then lists them as "not run")
         #[arg(long)]
         no_run: bool,
+        /// RFC 0014: prove on the law alone, reading no code, each rule that says what always holds — the base (`initially`) and one step per action (`requires` and `effect`). Needs Dafny. Exit 0 all proved, 1 one not proved, 2 no Dafny, 3 one not stated
+        #[arg(long)]
+        prove: bool,
         /// The questions for the owner of the law: what is decidable on the law and the frames and is not a task for whoever writes the program — a state only `silent` signals change, a term too broad. Exits 3 while one is open
         #[arg(long)]
         questions: bool,
@@ -930,6 +933,7 @@ fn main_inner() {
         Commands::Rename { file, signal, new_name, dry_run } => commands::refs::cmd_rename(&file, &signal, &new_name, dry_run),
         Commands::Refs { file, signal, json } => commands::refs::cmd_refs(&file, &signal, json),
         Commands::Holes { file, only, json } => commands::skeleton::cmd_holes(&file, only.as_deref(), json),
+        Commands::Law { file, rule, json, prove: true, .. } => commands::law_prove::cmd_law_prove(&file, rule.as_deref(), json, None),
         Commands::Law { file, json, modules: true, .. } => commands::modules::cmd_modules(&file, json),
         Commands::Law { file, json, graph: true, .. } => commands::scope::cmd_graph(&file, json),
         Commands::Law { file, rule, todo, lock, json, map, no_run, questions, law, .. } => commands::law::cmd_law(&file, rule.as_deref(), todo, lock, json, map, no_run, questions, law.as_deref()),

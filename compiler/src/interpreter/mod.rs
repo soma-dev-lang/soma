@@ -808,8 +808,8 @@ pub struct Interpreter {
     /// 3.0: the face contracts (`requires` / `ensures`) of the signals that
     /// declare one — empty for most programs, so a call pays nothing
     face_contracts: HashMap<HandlerKey, Arc<FaceContract>>,
-    /// RFC 0014: the `maps` of the program — (state, cell, parameter, expression)
-    law_maps: Vec<(String, String, String, Spanned<Expr>)>,
+    /// RFC 0014: the `maps` of the program — (state, cell, parameter, expression, entity)
+    law_maps: Vec<(String, String, String, Spanned<Expr>, String)>,
     /// RFC 0014: the laws of the program say an `effect`: a signal is then
     /// held to the keys it writes (see `law_other_entities`)
     law_holds_keys: bool,
@@ -1148,6 +1148,8 @@ pub(crate) struct FaceContract {
     effects: Vec<LawGuard>,
     /// `silent "…"`: no action of the law
     silent: bool,
+    /// the entities it names: (entity of the law, the argument)
+    named: Vec<(String, GuardOperand)>,
 }
 
 /// RFC 0014: where the value of `old(state(arg))`, read when the signal was entered, is kept in its environment.
@@ -1169,6 +1171,7 @@ fn collect_face_contracts(cell: &CellDef, out: &mut HashMap<HandlerKey, Arc<Face
                 law,
                 effects,
                 silent,
+                named: cell.law_named.iter().filter(|(s, _, _)| s == &sig.name).map(|(_, e, o)| (e.clone(), o.clone())).collect(),
             }));
         }
     }
@@ -1188,7 +1191,10 @@ impl Interpreter {
         for cell in &program.cells {
             cells.insert(cell.node.name.clone(), cell.node.clone());
             collect_face_contracts(&cell.node, &mut face_contracts);
-            for m in &cell.node.maps { law_maps.push((m.node.state.clone(), cell.node.name.clone(), m.node.param.clone(), m.node.expr.clone())); }
+            for m in &cell.node.maps {
+                let entity = cell.node.law_states.iter().find(|(s, _)| s == &m.node.state).map(|(_, e)| e.clone()).unwrap_or_default();
+                law_maps.push((m.node.state.clone(), cell.node.name.clone(), m.node.param.clone(), m.node.expr.clone(), entity));
+            }
             law_holds_keys |= !cell.node.law_effects.is_empty();
             for section in &cell.node.sections {
                 if let Section::OnSignal(ref on) = section.node {
@@ -1363,7 +1369,10 @@ impl Interpreter {
         self.fit_ids.lock().unwrap_or_else(|e| e.into_inner()).clear();
         // Update handler cache
         collect_face_contracts(&cell, &mut self.face_contracts);
-        for m in &cell.maps { self.law_maps.push((m.node.state.clone(), cell.name.clone(), m.node.param.clone(), m.node.expr.clone())); }
+        for m in &cell.maps {
+            let entity = cell.law_states.iter().find(|(s, _)| s == &m.node.state).map(|(_, e)| e.clone()).unwrap_or_default();
+            self.law_maps.push((m.node.state.clone(), cell.name.clone(), m.node.param.clone(), m.node.expr.clone(), entity));
+        }
         self.law_holds_keys |= !cell.law_effects.is_empty();
         for section in &cell.sections {
             if let Section::OnSignal(ref on) = section.node {
@@ -1831,7 +1840,7 @@ impl Interpreter {
     /// of the reading. Returns what changed: `left("g2"): 21 → 4`.
     /// Held: writes of a key in a Map slot and moves of a machine. A List
     /// slot has no key: what a state reads of one is not held here.
-    fn law_other_entities(&mut self, from: usize, exempt: &[String], signal: &str) -> Vec<String> {
+    fn law_other_entities(&mut self, from: usize, exempt: &[(String, String)], signal: &str) -> Vec<String> {
         let Some(journal) = self.journal.as_ref() else { return Vec::new() };
         let gen = self.journal_gen;
         let judged: Vec<(usize, usize)> = self.law_judged.iter().filter(|(g, _, _)| *g == gen).map(|(_, a, b)| (*a, *b)).collect();
@@ -1840,7 +1849,7 @@ impl Interpreter {
         for (i, op) in journal.iter().enumerate().skip(from) {
             let UndoOp::Restore { backend, key, prev } = op else { continue };
             writes.push((backend.clone(), key.clone(), prev.clone()));
-            if judged.iter().any(|(a, b)| *a <= i && i < *b) || exempt.contains(key) || keys.contains(key) { continue; }
+            if judged.iter().any(|(a, b)| *a <= i && i < *b) || keys.contains(key) { continue; }
             keys.push(key.clone());
         }
         if keys.is_empty() || self.law_maps.is_empty() { return Vec::new(); }
@@ -1848,7 +1857,7 @@ impl Interpreter {
         let read = |me: &mut Self| -> Vec<Option<String>> {
             let mut out = Vec::new();
             for key in &keys {
-                for (_, cell, param, expr) in &maps {
+                for (_, cell, param, expr, _) in &maps {
                     let mut inner: Env = FxHashMap::with_capacity_and_hasher(1, Default::default());
                     inner.insert(param.clone(), Value::String(key.clone()));
                     out.push(me.eval_expr(&expr.node, &mut inner, cell, signal).ok().map(|v| short_value(&v)));
@@ -1870,8 +1879,10 @@ impl Interpreter {
         let mut changed = Vec::new();
         let mut i = 0;
         for key in &keys {
-            for (state, _, _, _) in &maps {
-                if let (Some(b), Some(a)) = (&before[i], &after[i]) { if a != b { changed.push(format!("`{}(\"{}\")` from {} to {}", state, key, b, a)); } }
+            for (state, _, _, _, entity) in &maps {
+                // a state of an entity the signal names, at the key that names it, is the action's to change
+                let its = exempt.iter().any(|(e, k)| e == entity && k == key);
+                if let (false, Some(b), Some(a)) = (its, &before[i], &after[i]) { if a != b { changed.push(format!("`{}(\"{}\")` from {} to {}", state, key, b, a)); } }
                 i += 1;
             }
         }
@@ -2043,7 +2054,13 @@ impl Interpreter {
         }
         let held = self.law_holds_keys && (contract.silent || !contract.effects.is_empty());
         let mark = self.journal.as_ref().map(|j| (self.journal_gen, j.len()));
-        let exempt: Vec<String> = if contract.silent { Vec::new() } else { env.values().map(|v| match v { Value::String(s) => s.clone(), other => format!("{}", other) }).collect() };
+        // the entities it names: the arguments of its action the law declares of an entity — (entity, key)
+        let mut exempt: Vec<(String, String)> = Vec::new();
+        if held && !contract.silent {
+            for (entity, o) in &contract.named {
+                if let Ok(v) = self.law_operand(o, &env, signal_name) { exempt.push((entity.clone(), match v { Value::String(s) => s.to_string(), other => format!("{}", other) })); }
+            }
+        }
         let result = self.call_signal_body(cell_name, signal_name, args)?;
         let mut broken: Vec<String> = Vec::new();
         for effect in &contract.effects {
@@ -2060,8 +2077,18 @@ impl Interpreter {
                         let line = match name.strip_prefix(crate::checker::law::OLD) { Some(b) => format!("{} was {}", b, v), None => format!("{} is {}", name, v) };
                         if !seen.contains(&line) { seen.push(line); }
                     }
-                    broken.push(format!("rule \"{}\" ({}{}): when it ends, `{}` must hold — {}", effect.rule, effect.sentence,
-                        if effect.source.is_empty() { String::new() } else { format!(" — {}", effect.source) }, effect.shown, seen.join(", ")));
+                    // `state == what is computed from before`: the number that says what to correct
+                    if let GuardCond::Cmp(GuardOperand::State { name, .. }, op, r) = &effect.cond {
+                        let mut inside = Vec::new();
+                        match r { GuardOperand::Sum(ts) => inside.extend(ts.iter().map(|(_, t)| t)), o => inside.push(o) }
+                        let fresh = inside.iter().any(|o| matches!(o, GuardOperand::State { name, .. } if !name.starts_with(crate::checker::law::OLD)));
+                        if op == "==" && !name.starts_with(crate::checker::law::OLD) && !fresh {
+                            if let Ok(v) = self.law_operand(r, &env, signal_name) { seen.push(format!("the effect asks {}", short_value(&v))); }
+                        }
+                    }
+                    let head = format!("rule \"{}\" ({}{}): when it ends, ", effect.rule, effect.sentence, if effect.source.is_empty() { String::new() } else { format!(" — {}", effect.source) });
+                    let clause = format!("`{}` must hold — {}", effect.shown, seen.join(", "));
+                    match broken.iter_mut().find(|b| b.starts_with(&head)) { Some(b) => { b.push_str(" and "); b.push_str(&clause); } None => broken.push(format!("{}{}", head, clause)) }
                 }
                 Err(e) => return Err(RuntimeError::Domain { kind: if e.kind() == "not_implemented" { "not_implemented" } else { "law" }.to_string(), message: format!(
                     "{}(): the effect of the rule \"{}\" (`{}`) could not be judged: {}", signal_name, effect.rule, effect.shown, e) }),

@@ -101,7 +101,11 @@ seen on the game of `site/try/nim/`.
   `a_signal_is_held_to_the_keys_it_writes`.
   Limits, said in the RFC: a program whose law has no `effect` is not held
   this way (nothing changes for it); a `List` slot has no key, and what a
-  state reads of one is not held; an entity is recognised by the text of
-  its key among the arguments.
+  state reads of one is not held.
+- **Any argument named an entity** (one build, never released): the game
+  called "2" could be emptied by `your_take(g, 2)`, since `n` printed as
+  its key. An entity is named by an argument of the ACTION whose parameter
+  the law declares of that entity, and a key is held state by state. Found
+  by the reviewer (case X2). Pinned in `a_signal_is_held_to_the_keys_it_writes`.
 - **An effect was shown `served … (derived)` before it was judged** — one
   commit (74fa36b9), never released. It is judged since the next.

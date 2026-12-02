@@ -146,8 +146,10 @@ fn an_effect_is_judged_when_the_signal_ends_and_a_refusal_writes_nothing() {
     assert_eq!(code, 0, "{out}");
     let (out, _) = soma(&p, &["run", "app.cell", "your_take", "z", "3"]);
     assert!(out.contains("your_take(): refused by the law, nothing is written — rule \"NIM-08\""), "{out}");
-    assert!(out.contains("when it ends, `left(g) == old(left(g)) - n` must hold — left is 19, left was 21"), "{out}");
-    assert!(out.contains("`taken_by_you(g) == old(taken_by_you(g)) + n` must hold — taken_by_you is 2, taken_by_you was 0"), "{out}");
+    // the rule once, then each clause: what is read now, what was read, and what the effect asks
+    assert_eq!(out.matches("rule \"NIM-08\"").count(), 1, "{out}");
+    assert!(out.contains("when it ends, `left(g) == old(left(g)) - n` must hold — left is 19, left was 21, the effect asks 18"), "{out}");
+    assert!(out.contains(" and `taken_by_you(g) == old(taken_by_you(g)) + n` must hold — taken_by_you is 2, taken_by_you was 0, the effect asks 3"), "{out}");
 
     // you take the last match and the body gives the turn to the bot: who wins is a rule now
     let p = nim("last_match");
@@ -177,6 +179,13 @@ fn a_signal_is_held_to_the_keys_it_writes() {
     rewrite(&p, "lib/bot.cell", "        let answer = try { bot_take(g, k) }\n", "        let answer = try { bot_take(g, k) }\n        if answer.error != () { return answer.error }\n");
     let (out, _) = soma(&p, &["run", "app.cell", "take", "w", "3"]);
     assert!(out.contains("the action it realizes speaks of the entities it is called with, and leaves the states of every other as they were: it changed `left(\"other\")` from 21 to 5"), "{out}");
+
+    // an argument names an entity only where the law declares its parameter of one: `n` is an
+    // Int, and the game called "2" is not the move's to empty
+    let p = nim("int_names_nothing");
+    rewrite(&p, "lib/bot.cell", YOU, &format!("{}        heap.set(to_string(n), 0)\n", YOU));
+    let (out, _) = soma(&p, &["run", "app.cell", "your_take", "g1", "2"]);
+    assert!(out.contains("it changed `left(\"2\")` from 21 to 0"), "{out}");
 
     // a `silent` signal is no action of the law: it leaves every state of the law as it was —
     // held, where it was only declared
@@ -225,4 +234,57 @@ fn a_signal_that_can_never_be_entered_is_not_proved_of_nothing() {
     let (out, code) = soma(&p, &["prove", "app.cell"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.lines().any(|l| l.starts_with("37 obligation(s): 37 proved, 0 not proved, 0 unknown")), "{out}");
+}
+
+/// `soma law --prove` on the law of the game, after one change to it.
+fn on_the_law(name: &str, from: &str, to: &str) -> (String, i32) {
+    let p = nim(name);
+    if !from.is_empty() { rewrite(&p, "lois/nim.law", from, to); }
+    soma(&p, &["law", "app.cell", "--prove"])
+}
+
+#[test]
+fn what_always_holds_is_proved_on_the_law_alone() {
+    if !dafny() { return; }
+    let (out, code) = on_the_law("law_whole", "", "");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("✓ \"NIM-05\" The table never holds a negative number of matches: proved on the law — the base, YourMove, BotMove, BotForfeit"), "{out}");
+    assert!(out.contains("3 rule(s) that say what always holds: 3 proved on the law, 0 not proved, 0 not stated"), "{out}");
+    // on the code the word is `held`, never `proved`
+    assert_eq!(out.matches("on the code: held — by the derived guards and effects, judged at each call").count(), 3, "{out}");
+    assert!(out.contains("(`held` is not `proved`"), "{out}");
+    assert!(out.contains("(hypothesis: an action leaves alone the states of the entities it does not name"), "{out}");
+
+    // the proofs are not empty: without the bound of the bot's move, exactly NIM-05 falls, at that step
+    let (out, code) = on_the_law("law_no_bound", "requires BotMove(g, n): n >= 1 and n <= 3 and n <= left(g)", "requires BotMove(g, n): n >= 1 and n <= 3");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ \"NIM-05\" The table never holds a negative number of matches: not proved — the step of `BotMove`: the rules before, its `requires` and its `effect`s do not imply the rule after"), "{out}");
+    assert!(out.contains("✓ \"NIM-07\"") && out.contains("✓ \"NIM-09\""), "{out}");
+
+    // an effect that loses a match: exactly NIM-07 falls
+    let (out, code) = on_the_law("law_loses_one", "    effect YourMove(g, n): left(g) == old(left(g)) - n\n", "    effect YourMove(g, n): left(g) == old(left(g)) - n - 1\n");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ \"NIM-07\"") && out.contains("the step of `YourMove`"), "{out}");
+    assert!(out.contains("✓ \"NIM-09\""), "{out}");
+
+    // a start that does not hold the rule: the base
+    let (out, code) = on_the_law("law_start", "initially g: left(g) == 21 and taken_by_you(g) == 0", "initially g: left(g) == 20 and taken_by_you(g) == 0");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ \"NIM-07\"") && out.contains("the base: `initially` does not imply it"), "{out}");
+
+    // an action that says nothing of a state the rule reads: not stated, with what to write
+    let (out, code) = on_the_law("law_silent_on", "        and left(g) == old(left(g))\n", "");
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("? \"NIM-05\" The table never holds a negative number of matches: not stated — `BotForfeit` says nothing of `left`"), "{out}");
+
+    // a proof by nothing is no proof
+    let (out, code) = on_the_law("law_never", "requires BotMove(g, n): bots_turn(g) and not over(g)", "requires BotMove(g, n): bots_turn(g) and not bots_turn(g)");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("`BotMove` is never enabled: its `requires` cannot hold together"), "{out}");
+    assert!(!out.contains('✓'), "{out}");
+    let (out, code) = on_the_law("law_no_start", "    and not bots_turn(g) and not over(g)\n", "    and not bots_turn(g) and not over(g) and left(g) == 20\n");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("never started: the clauses of `initially` cannot hold together") && !out.contains('✓'), "{out}");
+    let (out, code) = on_the_law("law_no_end", "        and taken_by_you(g) == old(taken_by_you(g))\n\nrule \"NIM-09\"", "        and taken_by_you(g) == old(taken_by_you(g)) and left(g) == old(left(g)) + 1\n\nrule \"NIM-09\"");
+    assert!(code == 1 && out.contains("can never end"), "{code} {out}");
 }

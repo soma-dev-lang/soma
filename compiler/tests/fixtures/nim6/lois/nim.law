@@ -50,7 +50,7 @@ rule "NIM-05" "The table never holds a negative number of matches"
     always   g: left(g) >= 0
 
 rule "NIM-06" "Whoever takes the last match wins; a player who breaks a rule forfeits"
-    about    BotForfeit
+    about    YourMove, BotMove, BotForfeit
     source   "Rules of the house, §3"
     owner    "the house"
     requires BotForfeit(g): bots_turn(g) and not over(g)

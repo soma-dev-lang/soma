@@ -1400,8 +1400,11 @@ pub fn derive(program: &mut Program, root: &Path) {
             Cond::Cmp(l, op, r) => GuardCond::Cmp(operand(l)?, op.clone(), operand(r)?),
         })
     }
-    fn attach(cells: &mut [Spanned<CellDef>], formal: &[&Rule], actions: &[&ActionDecl], maps: &BTreeMap<String, (String, String, Spanned<Expr>)>) {
+    let entity_of: BTreeMap<String, String> = loaded.laws.iter().flat_map(|l| l.states.iter()).map(|s| (s.name.clone(), s.entity.clone())).collect();
+    fn attach(cells: &mut [Spanned<CellDef>], formal: &[&Rule], actions: &[&ActionDecl], maps: &BTreeMap<String, (String, String, Spanned<Expr>)>, entity_of: &BTreeMap<String, String>) {
         for c in cells.iter_mut() {
+            c.node.law_states = c.node.maps.iter().filter_map(|m| entity_of.get(&m.node.state).map(|e| (m.node.state.clone(), e.clone()))).collect();
+            let mut named: Vec<(String, String, GuardOperand)> = Vec::new();
             let mut guards: Vec<LawGuard> = Vec::new();
             let mut effects: Vec<LawGuard> = Vec::new();
             for s in &c.node.sections {
@@ -1412,6 +1415,18 @@ pub fn derive(program: &mut Program, root: &Path) {
                     for (name, args) in &frame.bindings {
                         let Some(action) = actions.iter().find(|a| &a.name == name) else { continue };
                         if action.params.len() != args.len() { continue; }
+                        // RFC 0014: the entities the signal names — the arguments of the action whose
+                        // parameter the law declares of an entity. An Int, a String name nothing.
+                        for ((_, ty), a) in action.params.iter().zip(args.iter()) {
+                            if !entity_of.values().any(|e| e == ty) { continue; }
+                            let nowhere = Span { start: 0, end: 0 };
+                            let o = if let Some((key, slot)) = a.split_once(" via ") {
+                                let get = Expr::MethodCall { target: Box::new(Spanned::new(Expr::Ident(slot.to_string()), nowhere)), method: "get".to_string(), args: vec![Spanned::new(Expr::Ident(key.to_string()), nowhere)] };
+                                GuardOperand::State { name: format!("{} via {}", key, slot), cell: c.node.name.clone(), param: key.to_string(), expr: Spanned::new(get, nowhere), arg: Box::new(GuardOperand::Param(key.to_string())) }
+                            } else if let Some(t) = a.strip_prefix('"') { GuardOperand::Str(t.trim_end_matches('"').to_string()) }
+                            else { GuardOperand::Param(a.clone()) };
+                            named.push((sig.name.clone(), ty.clone(), o));
+                        }
                         for (rule, f, effect) in formal.iter().flat_map(|r| r.requires.iter().map(move |f| (r, f, false)).chain(r.effects.iter().map(move |f| (r, f, true)))).filter(|(_, f, _)| &f.action == name) {
                             if f.params.len() != args.len() { continue; }
                             // the rule's own names for the action's parameters, bound by position
@@ -1456,10 +1471,11 @@ pub fn derive(program: &mut Program, root: &Path) {
             }
             c.node.law_guards = guards;
             c.node.law_effects = effects;
-            for s in c.node.sections.iter_mut() { if let Section::Interior(i) = &mut s.node { attach(&mut i.cells, formal, actions, maps); } }
+            c.node.law_named = named;
+            for s in c.node.sections.iter_mut() { if let Section::Interior(i) = &mut s.node { attach(&mut i.cells, formal, actions, maps, entity_of); } }
         }
     }
-    attach(&mut program.cells, &formal, &actions, &maps);
+    attach(&mut program.cells, &formal, &actions, &maps, &entity_of);
 }
 
 /// The monitor of a rule: what it says always holds, read through the
