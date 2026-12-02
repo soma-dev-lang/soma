@@ -42,3 +42,10 @@ mod macos {
     #[global_allocator]
     static ALLOCATOR: NoLargeRealloc = NoLargeRealloc;
 }
+
+/// The C libraries of the browser build (GMP, SQLite) are compiled with a
+/// wasi-sdk newer than the libc Rust links: its start-up code asks for this
+/// symbol, which that libc does not have. One thread, nothing to set up.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn __wasi_init_tp() {}

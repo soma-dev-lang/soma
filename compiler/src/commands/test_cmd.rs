@@ -180,7 +180,7 @@ pub fn cmd_test(path: &PathBuf, json: bool, registry: &mut Registry) {
     // interpreter with itself and proves nothing about the compiled code.
     let parallel_config = crate::codegen::native::ParallelConfig::default();
     match interpreter::native_ffi::compile_and_load_natives_with_config(&program, &parallel_config) {
-        Ok(natives) => interp.native_handlers = natives,
+        Ok(natives) => { interp.native_handlers = natives; interp.jit_handlers = interpreter::jit::compile_program(&program); }
         Err(e) => {
             // a green test run must not be the interpreter standing in for
             // native code that does not compile

@@ -367,6 +367,7 @@ fn run_single_cell(program: ast::Program, arg_values: Vec<interpreter::Value>, r
     match interpreter::native_ffi::compile_and_load_natives_with_config(&program, &parallel_config) {
         Ok(natives) => {
             interp.native_handlers = natives;
+            interp.jit_handlers = interpreter::jit::compile_program(&program);
         }
         Err(e) => {
             eprintln!("{}", e);

@@ -36,6 +36,9 @@ site/gotchas/
 site/programs/
 site/cli/
 site/changelog/
+# the "Try it" page: its HTML, and the compiler as WebAssembly (tools/build_wasm.sh)
+site/try/index.html
+site/try/soma.wasm
 
 # the improvement harness: reference binary, last scorecard
 tools/harness/.ref/

@@ -1,4 +1,6 @@
 pub mod native;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub mod wasm_jit;
 
 use crate::ast::*;
 

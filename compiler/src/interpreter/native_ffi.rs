@@ -7,6 +7,32 @@ use crate::ast::*;
 use crate::checker::native::{check_native_handler, NativeSiblings};
 use crate::codegen::native::{self, NativeHandler, NativeSig, NativeType};
 
+/// In the browser (wasm32) there is no dynamic library to load: the same
+/// names, and every load answers that native code is not available there.
+/// A `[native]` handler then runs interpreted, as it does when no Rust
+/// toolchain is installed.
+#[cfg(target_arch = "wasm32")]
+mod libloading {
+    pub const UNAVAILABLE: &str = "native code is not available in WebAssembly";
+    pub struct Library;
+    impl Library {
+        pub unsafe fn new<P>(_path: P) -> Result<Library, String> {
+            Err(UNAVAILABLE.to_string())
+        }
+        pub unsafe fn get<T>(&self, _symbol: &[u8]) -> Result<Symbol<T>, String> {
+            Err(UNAVAILABLE.to_string())
+        }
+    }
+    /// Never built: `Library::get` always fails.
+    pub struct Symbol<T>(std::marker::PhantomData<T>, std::convert::Infallible);
+    impl<T> std::ops::Deref for Symbol<T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            match self.1 {}
+        }
+    }
+}
+
 /// A loaded native function, ready to call.
 #[derive(Clone)]
 pub struct LoadedNative {
@@ -60,6 +86,11 @@ pub fn compile_and_load_natives_with_config(
     program: &Program,
     parallel_config: &native::ParallelConfig,
 ) -> Result<HashMap<(String, String), LoadedNative>, String> {
+    // in the browser nothing can be compiled or loaded: every `[native]`
+    // handler runs interpreted, with the same results
+    if cfg!(target_arch = "wasm32") {
+        return Ok(HashMap::new());
+    }
     let mut result = HashMap::new();
 
     for cell in &program.cells {

@@ -18,6 +18,8 @@ write Soma is published here a second time, as plain static HTML:
                                verify and run printed on it
     /cli/<command>             every command's --help
     /changelog/<version>       the release notes
+    /try/                      the compiler as WebAssembly: write a program
+                               and run it in the page
 
 Rules every page follows, because a page may be read on its own, out of
 context, years from now:
@@ -26,8 +28,11 @@ context, years from now:
   - every complete program on it passed the toolchain at build time, and
     every output on it was printed by the binary, not written by hand;
   - it is static HTML, no script, readable as text; code is in <pre><code>;
+    (one exception, /try/: it runs the compiler in the page, and still
+    reads as text without its script);
   - it links to its neighbours, so a crawler reaches all of it from `/`.
 """
+import hashlib
 import html
 import json
 import os
@@ -52,6 +57,7 @@ NAV = [
     ("/builtins/", "Builtins"),
     ("/errors/", "Errors"),
     ("/programs/", "Programs"),
+    ("/try/", "Try it"),
     ("/agents", "For agents"),
     ("/orbite", "Orbite"),
 ]
@@ -1125,6 +1131,84 @@ def build_written(site):
                    ld_type=meta.get("type", "TechArticle"))
 
 
+TRY_CSS = """
+.page.single main{max-width:1180px}
+.try-bar{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;margin:1.2rem 0 .8rem}
+.try-bar select,.try form input,.try button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.3rem .6rem}
+.try button{cursor:pointer}.try button:hover:not(:disabled){border-color:var(--accent)}.try button:disabled{opacity:.5;cursor:default}
+.try button.go{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+#try-note{color:var(--muted);font-size:.95rem;flex:1 1 24rem}
+.try-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.2rem;align-items:start}
+@media (max-width:860px){.try-grid{grid-template-columns:minmax(0,1fr)}}
+#try-code{display:block;width:100%;height:32rem;resize:vertical;margin:0;padding:.9rem 1rem;font:.9rem/1.5 var(--mono);tab-size:4;color:var(--fg);background:var(--code-bg);border:1px solid var(--line);border-radius:0 8px 8px 8px;white-space:pre;overflow:auto}
+#try-code:focus,.try form input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.try form{display:flex;gap:.5rem;align-items:center;margin:1.75rem 0 .5rem}
+.try form label{font:600 .9rem var(--mono);color:var(--muted);white-space:nowrap}
+.try form input{flex:1;min-width:0;font-family:var(--mono);font-size:.9rem}
+#try-steps{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .7rem}
+#try-steps button{font:.8rem var(--mono);color:var(--muted)}
+.try-jit{display:block;margin:0 0 .7rem;font-size:.85rem;color:var(--muted)}.try-jit input{margin:0 .3rem 0 0;vertical-align:-1px}
+#try-out{height:21.5rem;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;font-size:.86rem}
+#try-out .cmd{color:var(--accent);font-weight:600}#try-out .end{color:var(--faint)}#try-out .bad{color:var(--bad)}
+.try-foot{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0 0;font-size:.85rem;color:var(--muted)}
+.try-foot span{flex:1 1 14rem}.try-foot button{font-size:.85rem}
+"""
+
+
+def build_try(site):
+    """/try/: the page of site/try/ (try.js, worker.js, wasi.js, examples.json
+    and soma.wasm, built by tools/build_wasm.sh). Its first example is in the
+    page itself, so it reads as text without the script."""
+    examples = json.load(open(os.path.join(SITE, "try", "examples.json"), encoding="utf-8"))
+    if not os.path.exists(os.path.join(SITE, "try", "soma.wasm")):
+        site.problems.append("try/: site/try/soma.wasm is missing — the page would load no compiler; run tools/build_wasm.sh")
+    # one stamp for the page's files: each is asked for as `file?v=<stamp>`,
+    # so it can be cached for good (site/_headers), and a new build never
+    # runs with a file of the one before (a new soma.wasm with an old wasi.js)
+    stamp = hashlib.sha256()
+    for name in ("try.js", "worker.js", "wasi.js", "examples.json", "soma.wasm"):
+        p = os.path.join(SITE, "try", name)
+        if os.path.exists(p):
+            stamp.update(open(p, "rb").read())
+    stamp = stamp.hexdigest()[:12]
+    first = examples[0]
+    listed = "".join(
+        f'<li><strong>{html.escape(e["title"])}.</strong> {html.escape(e["note"])}</li>' for e in examples)
+    body = f"""<style>{TRY_CSS}</style>
+<p class="lede">Write a Soma program and run it here. The compiler itself — the same <code>check</code>, <code>verify</code>, <code>test</code> and <code>run</code> as the installed binary — is compiled to WebAssembly and runs in this page: nothing you type is sent to a server.</p>
+<div class="try">
+<div class="try-bar"><label for="try-example">Example</label> <select id="try-example"><option>{html.escape(first["title"])}</option></select> <span id="try-note">{html.escape(first["note"])}</span></div>
+<div class="try-grid">
+<div>
+<p class="file">main.cell</p>
+<textarea id="try-code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="The program, main.cell">{html.escape(first["code"])}</textarea>
+</div>
+<div>
+<form id="try-form"><label for="try-cmd">$ soma</label><input id="try-cmd" value="{html.escape(first["steps"][0]["run"], quote=True)}" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="go" id="try-run" disabled>Run</button><button type="button" id="try-stop" hidden>Stop</button></form>
+<div id="try-steps"></div>
+<label class="try-jit"><input type="checkbox" id="try-jit" checked> Compile <code>[native]</code> handlers to WebAssembly (untick to interpret them)</label>
+<pre id="try-out" role="log" aria-label="What soma printed"></pre>
+<p class="try-foot"><span id="try-status">This page needs JavaScript and WebAssembly to run a program.</span><button type="button" id="try-clear">Clear</button><button type="button" id="try-forget" disabled>Forget stored data</button><button type="button" id="try-share">Copy a link to this program</button></p>
+</div>
+</div>
+</div>
+<script type="module" src="/try/try.js?v={stamp}"></script>
+
+<h2>What runs here</h2>
+<p>The program is one file, <code>main.cell</code>. Type any command after <code>soma</code> — <a href="/cli/check"><code>check main.cell</code></a>, <a href="/cli/verify"><code>verify main.cell</code></a>, <a href="/cli/test"><code>test main.cell</code></a>, <a href="/cli/run"><code>run main.cell &lt;handler&gt; &lt;arguments&gt;</code></a>, <code>describe main.cell</code>, <code>explain E0091</code> — or press one of the buttons of the example. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> in the editor runs the command again.</p>
+<p>What a program stores in a <code>[persistent]</code> slot or a state machine, and every file a command writes, is kept from one run to the next, as on a disk, until you change example, press <em>Forget stored data</em> or close the page.</p>
+<p>A <code>[native]</code> handler is compiled by the installed binary through a Rust toolchain; a browser tab has none. Here the compiler writes WebAssembly instead, and the browser compiles that to machine code — for the handlers made of <code>Int</code> and <code>Bool</code> arithmetic, comparisons, <code>if</code>, <code>while</code> and calls to one another. Compiled code computes on 64 bits and decides nothing on its own: on a result past 64 bits, a division that is not exact or by zero, a loop bound overrun or a recursion too deep, it stops and the interpreter runs the handler again, so the answer is always the interpreter's. The other <code>[native]</code> handlers (strings, floats, big integers) run interpreted: same results, slower.</p>
+<p>A browser tab has one thread, no process and no network. So the commands that start a server, a second process or a Rust build — <code>serve</code>, <code>next</code>, <code>law</code>, <code>build</code> — are not offered. For those, <a href="/">install Soma</a>.</p>
+
+<h2>The examples</h2>
+<ul>{listed}</ul>
+<p>More programs to paste and change: <a href="/programs/">the corpus</a>, each with what <code>check</code>, <code>test</code>, <code>verify</code> and <code>run</code> printed on it. The language in one page: <a href="/guide/language">the guide</a>.</p>
+"""
+    site.write("try/", "Try Soma in your browser", body,
+               "Write a Soma program and run it in the page: the Soma compiler (check, verify, test, run) compiled to WebAssembly, with examples. Nothing is sent to a server.",
+               ld_type="WebApplication")
+
+
 def build_404(site):
     body = ('<p class="lede">There is no page at this address.</p><p>The language guide: <a href="/guide/language">/guide/language</a>. '
             'Every diagnostic: <a href="/errors/">/errors/</a>. Every builtin: <a href="/builtins/">/builtins/</a>. '
@@ -1157,6 +1241,7 @@ def build(soma, version, date, commit, builtins, gotchas, entries):
     build_programs(site, entries)
     build_basics(site)
     build_changelog(site)
+    build_try(site)
     build_404(site)
     LAST["judged"] = site.judged
     return site.pages, site.problems

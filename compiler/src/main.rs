@@ -699,12 +699,19 @@ fn main() {
     // 512 MB of (virtual, lazily committed) stack: a value nested 45,000
     // deep aborted `soma run` in equality / to_json (exit 134), where serve
     // (64 MB request threads) survived
-    let builder = std::thread::Builder::new().stack_size(512 * 1024 * 1024);
-    let handler = builder.spawn(main_inner).expect("failed to spawn main thread");
-    if let Err(e) = handler.join() {
-        eprintln!("fatal: {:?}", e);
-        std::process::exit(1);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let builder = std::thread::Builder::new().stack_size(512 * 1024 * 1024);
+        let handler = builder.spawn(main_inner).expect("failed to spawn main thread");
+        if let Err(e) = handler.join() {
+            eprintln!("fatal: {:?}", e);
+            std::process::exit(1);
+        }
     }
+    // in the browser there is one thread; its stack is sized at link time
+    // (tools/build_wasm.sh)
+    #[cfg(target_arch = "wasm32")]
+    main_inner();
 }
 
 fn main_inner() {

@@ -25,6 +25,10 @@ the hand-written pages are docs/site/pages/*.md (the paper among them).
     SOMA=compiler/target/release/soma python3 tools/build_site.py
     python3 tools/build_site.py --no-verify     # skip re-running check/test
 
+The "Try it" page (site/try/) runs the compiler in the browser: build
+site/try/soma.wasm from the same sources first, or the page loads none.
+    WASI_SDK_PATH=/path/to/wasi-sdk tools/build_wasm.sh
+
 Deploy (Cloudflare Pages, direct upload):
     wrangler pages deploy site --project-name soma-lang
 """

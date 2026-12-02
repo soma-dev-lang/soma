@@ -1,5 +1,6 @@
 pub mod builtins;
 pub mod native_ffi;
+pub mod jit;
 pub mod soma_int;
 pub mod record_log;
 pub mod horde;
@@ -215,7 +216,11 @@ fn binop_verb(op: BinOp) -> &'static str {
 /// Spans of an imported file start at `(k + 1) * IMPORT_SPAN_BASE` (k its
 /// registration index), so an error in it is reported in THAT file — it
 /// used to be reported at the importer's path, on a line past its end.
+#[cfg(target_pointer_width = "64")]
 pub const IMPORT_SPAN_BASE: usize = 1 << 40;
+/// Where a position holds 32 bits (the browser): 16 MB a file, 255 files.
+#[cfg(not(target_pointer_width = "64"))]
+pub const IMPORT_SPAN_BASE: usize = 1 << 24;
 
 static IMPORT_SOURCES: std::sync::Mutex<Vec<(String, std::sync::Arc<str>)>> = std::sync::Mutex::new(Vec::new());
 
@@ -890,6 +895,8 @@ pub struct Interpreter {
     pub current_test_cell: Option<String>,
     /// Loaded [native] handler FFI function pointers, keyed by (cell_name, signal_name)
     pub native_handlers: HashMap<(String, String), native_ffi::LoadedNative>,
+    /// `[native]` handlers compiled to WebAssembly (the browser build)
+    pub jit_handlers: HashMap<(String, String), jit::JitHandler>,
     /// Cluster node for distributed storage (None = standalone mode)
     pub cluster: Option<Arc<crate::runtime::cluster::ClusterNode>>,
     /// Which memory slots are sharded (slot_name → true)
@@ -1265,6 +1272,7 @@ impl Interpreter {
             last_link_alive: None,
             current_test_cell: None,
             native_handlers: HashMap::new(),
+            jit_handlers: HashMap::new(),
             cluster: None,
             sharded_slots: HashMap::new(),
             invariants,
@@ -2001,6 +2009,7 @@ impl Interpreter {
             match params {
                 Some(params) => {
                     if args.len() != params.len() {
+                        self.point_at_handler(cell_name, signal_name);
                         return Err(RuntimeError::TypeError(format!("{}() expected {} arguments, got {}", signal_name, params.len(), args.len())));
                     }
                     let mut checked = Vec::with_capacity(args.len());
@@ -2019,6 +2028,15 @@ impl Interpreter {
         // sibling directly, past the mock (`assert_fails outer(1)` passed
         // interpreted and failed with [native]) — interpret it, the
         // backends agree by construction
+        // compiled to WebAssembly (the browser): it answers, or it stops and
+        // the handler runs interpreted below, from the same arguments
+        if !self.jit_handlers.is_empty() && self.handler_stubs.values().all(|q| q.is_empty()) {
+            if let Some(compiled) = self.jit_handlers.get(&native_key) {
+                if let Some(val) = jit::call(compiled, &args, self.max_depth as i64 - self.current_depth as i64) {
+                    return self.check_face_return(cell_name, signal_name, val);
+                }
+            }
+        }
         if self.native_handlers.contains_key(&native_key) && self.handler_stubs.values().all(|q| q.is_empty()) {
             let native = self.native_handlers.get(&native_key).unwrap();
             match native_ffi::call_native(native, &args) {
@@ -2151,6 +2169,17 @@ impl Interpreter {
 
     /// Fast path: execute a signal handler with pre-resolved params/body.
     /// Avoids the HashMap lookup when we already know which handler to call.
+    /// An error raised before a handler's first statement, on a call from
+    /// the command line (no statement has run: no place to show): the place
+    /// is the handler, whose line states the parameters it expects.
+    fn point_at_handler(&mut self, cell_name: &str, signal_name: &str) {
+        if self.last_span.is_some() { return; }
+        self.last_span = self.cells.get(cell_name).and_then(|c| c.sections.iter().find_map(|s| match &s.node {
+            Section::OnSignal(on) if on.signal_name == signal_name => Some(s.span),
+            _ => None,
+        }));
+    }
+
     fn call_signal_resolved(
         &mut self,
         cell_name: &str,
@@ -2173,6 +2202,7 @@ impl Interpreter {
         // Check arity
         if args.len() != params.len() {
             self.current_depth -= 1;
+            self.point_at_handler(cell_name, signal_name);
             let ok = crate::ast::accepted_arities(params);
             let expected = if ok.len() > 1 {
                 let mut v = ok.clone(); v.sort();

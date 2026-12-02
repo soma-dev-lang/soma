@@ -1,0 +1,196 @@
+[
+ {
+  "id": "quota",
+  "title": "A limit that holds",
+  "note": "A quota of 100 units per user, written once next to the data. verify proves no handler can break it; then run it twice — what a program stores is kept between runs.",
+  "code": "cell Quota {\n    memory {\n        used: Map<String, Int> [persistent]\n        invariant used >= 0 && used <= 100\n    }\n\n    on consume(user: String, n: Int) {\n        require n > 0 else BadAmount\n        let before = used.get(user) ?? 0\n        require before + n <= 100 else QuotaExceeded\n        used.set(user, before + n)\n        return 100 - (before + n)\n    }\n}\n",
+  "steps": [
+   {
+    "run": "verify main.cell",
+    "exit": 0,
+    "shows": [
+     "VERIFY OK"
+    ]
+   },
+   {
+    "run": "run main.cell consume ana 60",
+    "exit": 0,
+    "shows": [
+     "40"
+    ]
+   },
+   {
+    "run": "run main.cell consume ana 60",
+    "exit": 1,
+    "shows": [
+     "QuotaExceeded"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "broken",
+  "title": "A limit with its guard removed",
+  "note": "The same quota with one line removed. verify no longer proves the limit: it says which write it cannot bound, and what to add. The limit is still checked when the program runs.",
+  "code": "cell Quota {\n    memory {\n        used: Map<String, Int> [persistent]\n        invariant used >= 0 && used <= 100\n    }\n\n    on consume(user: String, n: Int) {\n        require n > 0 else BadAmount\n        let before = used.get(user) ?? 0\n        used.set(user, before + n)\n        return 100 - (before + n)\n    }\n}\n",
+  "steps": [
+   {
+    "run": "verify main.cell",
+    "exit": 0,
+    "shows": [
+     "runtime-checked"
+    ]
+   },
+   {
+    "run": "run main.cell consume ana 60",
+    "exit": 0,
+    "shows": [
+     "40"
+    ]
+   },
+   {
+    "run": "run main.cell consume ana 60",
+    "exit": 1,
+    "shows": [
+     "invariant violated"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "cart",
+  "title": "An error that says how to fix it",
+  "note": "A habit from another language. check stops it before anything runs and says what to write instead.",
+  "code": "cell Cart {\n    memory { items: Map<String, Int> [persistent] }\n\n    on add(sku: String) {\n        let current = items.get(sku)\n        if current == null {\n            items.set(sku, 1)\n        }\n    }\n}\n",
+  "steps": [
+   {
+    "run": "check main.cell",
+    "exit": 1,
+    "shows": [
+     "E0091"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "machine",
+  "title": "A state machine",
+  "note": "The legal moves are declared; an illegal one is refused. The tests are in the file.",
+  "code": "// A media-player transport state machine.\n// stopped -> playing <-> paused, with stop reachable from play/pause.\n// A typed (sum-type) machine so an illegal transport command is caught\n// statically by the variant name. This is a reactive cyclic system: the\n// proof obligation is deadlock-freedom.\n\ncell type Transport {\n    variants { Stopped  Playing  Paused }\n}\n\ncell MediaPlayer {\n    face {\n        signal play_track(id: String) -> String\n        signal pause_track(id: String) -> String\n        signal resume_track(id: String) -> String\n        signal stop_track(id: String) -> String\n        signal transport_of(id: String) -> String\n        signal next(id: String) -> List<String>\n    }\n\n    state transport: Transport {\n        initial: Stopped\n        Stopped -> Playing\n        Playing -> Paused\n        Paused  -> Playing\n        Playing -> Stopped\n        Paused  -> Stopped\n    }\n\n    on play_track(id: String)   { transition(id, Playing) return get_status(id) }\n    on pause_track(id: String)  { transition(id, Paused)  return get_status(id) }\n    on resume_track(id: String) { transition(id, Playing) return get_status(id) }\n    on stop_track(id: String)   { transition(id, Stopped) return get_status(id) }\n    on transport_of(id: String) { return get_status(id) }\n    on next(id: String)         { return valid_transitions(id) }\n}\n\ncell test MediaPlayerTests {\n    rules {\n        // play, pause, resume, stop\n        assert play_track(\"m1\") == \"Playing\"\n        assert pause_track(\"m1\") == \"Paused\"\n        assert resume_track(\"m1\") == \"Playing\"\n        assert stop_track(\"m1\") == \"Stopped\"\n\n        // pause then stop directly\n        assert play_track(\"m2\") == \"Playing\"\n        assert pause_track(\"m2\") == \"Paused\"\n        assert stop_track(\"m2\") == \"Stopped\"\n\n        // illegal: cannot pause something that is stopped\n        assert_fails pause_track(\"m3\")\n        // illegal: a stopped transport cannot jump straight to Paused\n        assert_fails transition(\"m4\", Paused)\n    }\n}\n",
+  "steps": [
+   {
+    "run": "test main.cell",
+    "exit": 0,
+    "shows": []
+   },
+   {
+    "run": "verify main.cell",
+    "exit": 0,
+    "shows": [
+     "VERIFY OK"
+    ]
+   },
+   {
+    "run": "run main.cell play_track m1",
+    "exit": 0,
+    "shows": [
+     "Playing"
+    ]
+   },
+   {
+    "run": "run main.cell next m1",
+    "exit": 0,
+    "shows": [
+     "Paused"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "big",
+  "title": "Integers without a bound",
+  "note": "Int is exact at any size.",
+  "code": "// Int has no upper bound: 50! is computed exactly.\ncell Big {\n    on factorial(n: Int) {\n        require n >= 0 else Negative\n        let f = 1\n        let i = 2\n        while i <= n {\n            f = f * i\n            i = i + 1\n        }\n        return f\n    }\n\n    on power(base: Int, exponent: Int) {\n        require exponent >= 0 else Negative\n        let p = 1\n        let i = 0\n        while i < exponent {\n            p = p * base\n            i = i + 1\n        }\n        return p\n    }\n}\n",
+  "steps": [
+   {
+    "run": "run main.cell factorial 50",
+    "exit": 0,
+    "shows": [
+     "30414093201713378043612608166064768844377641568960512000000000000"
+    ]
+   },
+   {
+    "run": "run main.cell power 2 200",
+    "exit": 0,
+    "shows": [
+     "1606938044258990275541962092341162602522202993782792835301376"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pi",
+  "title": "Digits of π",
+  "note": "Machin's formula of 1706, in integers only: Int has no upper bound, so a thousand digits come out exact. The first fifty are checked by the tests in the file.",
+  "code": "// Digits of π by Machin's formula (1706):\n//\n//     π = 16·arctan(1/5) − 4·arctan(1/239)\n//\n// Everything is an integer: each arctan is computed times 10^(digits + 10),\n// and Int has no upper bound, so no digit is lost to rounding.\n\ncell Pi {\n    // arctan(1/x) · scale, by its series 1/x − 1/(3x³) + 1/(5x⁵) − …\n    on arctan_inverse(x: Int, scale: Int) {\n        let term = idiv(scale, x)\n        let sum = term\n        let square = x * x\n        let n = 3\n        let sign = -1\n        while term > 0 {\n            term = idiv(term, square)\n            sum = sum + sign * idiv(term, n)\n            sign = -sign\n            n = n + 2\n        }\n        return sum\n    }\n\n    // π to `digits` decimal places, as text.\n    on digits(digits: Int) {\n        require digits >= 1 else TooFew\n        require digits <= 5000 else TooMany\n        let scale = 1\n        let i = 0\n        while i < digits + 10 {\n            scale = scale * 10\n            i = i + 1\n        }\n        let pi = 16 * arctan_inverse(5, scale) - 4 * arctan_inverse(239, scale)\n        let text = to_string(pi)\n        return \"3.\" + substring(text, 1, digits + 1)\n    }\n}\n\ncell test PiTests {\n    rules {\n        assert digits(1) == \"3.1\"\n        assert digits(10) == \"3.1415926535\"\n        assert digits(50) == \"3.14159265358979323846264338327950288419716939937510\"\n        assert_fails digits(0)\n    }\n}\n",
+  "steps": [
+   {
+    "run": "test main.cell",
+    "exit": 0,
+    "shows": [
+     "4 passed, 0 failed"
+    ]
+   },
+   {
+    "run": "run main.cell digits 50",
+    "exit": 0,
+    "shows": [
+     "3.14159265358979323846264338327950288419716939937510"
+    ]
+   },
+   {
+    "run": "run main.cell digits 1000",
+    "exit": 0,
+    "shows": [
+     "2164201989\n"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "native",
+  "title": "Compiled in the page",
+  "note": "A [native] handler becomes WebAssembly, which the browser compiles to machine code: three million loop turns in a few milliseconds. Past 64 bits the interpreter takes over, and the answer stays exact.",
+  "code": "// A [native] handler is compiled, not interpreted. In this page the compiler\n// writes WebAssembly for it and the browser turns that into machine code.\n//\n// Untick \"Compile [native] handlers\" under the command line and run again:\n// the same answer, more than a hundred times slower on `total 30000`.\n\ncell Collatz {\n    // Steps for n to reach 1: halve when even, triple and add one when odd.\n    on steps(n: Int) [native] {\n        let x = n\n        let count = 0\n        while x != 1 {\n            if x % 2 == 0 { x = idiv(x, 2) } else { x = 3 * x + 1 }\n            count = count + 1\n        }\n        return count\n    }\n\n    // The steps of every number from 1 to n, added up.\n    on total(n: Int) [native] {\n        let sum = 0\n        let i = 1\n        while i <= n {\n            sum = sum + steps(i)\n            i = i + 1\n        }\n        return sum\n    }\n\n    // 3^n: past 64 bits the compiled code stops and the interpreter\n    // answers, with the exact integer.\n    on power_of_three(n: Int) [native] {\n        let p = 1\n        let i = 0\n        while i < n {\n            p = p * 3\n            i = i + 1\n        }\n        return p\n    }\n}\n\ncell test CollatzTests {\n    rules {\n        assert steps(27) == 111\n        assert total(10) == 67\n        assert power_of_three(4) == 81\n        assert power_of_three(50) == 717897987691852588770249\n    }\n}\n",
+  "steps": [
+   {
+    "run": "test main.cell",
+    "exit": 0,
+    "shows": [
+     "4 passed, 0 failed"
+    ]
+   },
+   {
+    "run": "run main.cell total 30000",
+    "exit": 0,
+    "shows": [
+     "2864311"
+    ]
+   },
+   {
+    "run": "run main.cell steps 837799",
+    "exit": 0,
+    "shows": [
+     "524"
+    ]
+   },
+   {
+    "run": "run main.cell power_of_three 100",
+    "exit": 0,
+    "shows": [
+     "515377520732011331036461129765621272702107522001"
+    ]
+   }
+  ]
+ }
+]

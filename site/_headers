@@ -105,3 +105,28 @@
 /cases/orbite-core/*.txt
   Content-Type: text/plain; charset=utf-8
   Access-Control-Allow-Origin: *
+
+# The "Try it" page. It says nothing typed there leaves the browser: the
+# policy makes the browser hold it to that (connect-src 'self' — its own
+# files, nothing else). 'wasm-unsafe-eval': it compiles WebAssembly, the
+# compiler itself and the [native] handlers of the program.
+/try/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Frame-Options: DENY
+
+# Its files are asked for as file?v=<stamp of the build> (tools/build_pages.py)
+/try/soma.wasm
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=31536000, immutable
+
+/try/try.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/try/worker.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/try/wasi.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/try/examples.json
+  Cache-Control: public, max-age=31536000, immutable

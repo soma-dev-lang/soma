@@ -985,6 +985,8 @@ pub fn recover(program: &crate::ast::Program) {
     scan(program);
     // another process on the same data may stop: its hordes' leases go
     // stale and this one takes them over; ours are kept fresh
+    // (the browser has one thread, and no other process on its data)
+    if cfg!(target_arch = "wasm32") { return; }
     let prog = program.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(1000));

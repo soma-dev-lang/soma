@@ -1030,6 +1030,7 @@ version = "5.3.1"
 dependencies = [
  "clap",
  "getrandom",
+ "gmp-mpfr-sys",
  "hmac",
  "indexmap",
  "libloading",
