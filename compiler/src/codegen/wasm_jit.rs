@@ -93,7 +93,11 @@ const I64_MUL: u8 = 0x7E;
 const I64_DIV_S: u8 = 0x7F;
 const I64_REM_S: u8 = 0x81;
 const I64_AND: u8 = 0x83;
+const I64_OR: u8 = 0x84;
 const I64_XOR: u8 = 0x85;
+const I64_SHL: u8 = 0x86;
+const I64_SHR_S: u8 = 0x87;
+const I64_GT_U: u8 = 0x56;
 const I64_EXTEND_I32_U: u8 = 0xAD;
 const VOID: u8 = 0x40;
 
@@ -489,6 +493,58 @@ impl<'a> FnGen<'a> {
                 self.local(LOCAL_GET, self.tb);
                 self.op(if name == "min" { I64_LE_S } else { I64_GE_S });
                 self.op(SELECT);
+                Ok(Ty::Int)
+            }
+            // bits: the interpreter's Int is two's complement without an
+            // end, and 64 bits of it are what these compute — exact
+            ("band" | "bor" | "bxor", 2) => {
+                self.expect(&args[0].node, Ty::Int)?;
+                self.expect(&args[1].node, Ty::Int)?;
+                self.op(match name { "band" => I64_AND, "bor" => I64_OR, _ => I64_XOR });
+                Ok(Ty::Int)
+            }
+            ("bnot", 1) => {
+                self.expect(&args[0].node, Ty::Int)?;
+                self.i64_const(-1);
+                self.op(I64_XOR);
+                Ok(Ty::Int)
+            }
+            // a count outside 0..=63 (negative: an error; larger: the sign
+            // fill) is the interpreter's to answer
+            ("shr", 2) => {
+                self.expect(&args[0].node, Ty::Int)?;
+                self.expect(&args[1].node, Ty::Int)?;
+                self.operands();
+                self.local(LOCAL_GET, self.tb);
+                self.i64_const(63);
+                self.op(I64_GT_U);
+                self.bail_if();
+                self.local(LOCAL_GET, self.ta);
+                self.local(LOCAL_GET, self.tb);
+                self.op(I64_SHR_S);
+                Ok(Ty::Int)
+            }
+            // …and so is a result past 64 bits: shifted back, it is not
+            // the number that was shifted
+            ("shl", 2) => {
+                self.expect(&args[0].node, Ty::Int)?;
+                self.expect(&args[1].node, Ty::Int)?;
+                self.operands();
+                self.local(LOCAL_GET, self.tb);
+                self.i64_const(63);
+                self.op(I64_GT_U);
+                self.bail_if();
+                self.local(LOCAL_GET, self.ta);
+                self.local(LOCAL_GET, self.tb);
+                self.op(I64_SHL);
+                self.local(LOCAL_GET, self.tb);
+                self.op(I64_SHR_S);
+                self.local(LOCAL_GET, self.ta);
+                self.op(I64_NE);
+                self.bail_if();
+                self.local(LOCAL_GET, self.ta);
+                self.local(LOCAL_GET, self.tb);
+                self.op(I64_SHL);
                 Ok(Ty::Int)
             }
             _ => Err(No::Unsupported),

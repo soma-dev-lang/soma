@@ -56,6 +56,35 @@ const cases = [
     ["neg 5", false], [`neg ${MIN}`, true], ["mag -5", false], ["mag 5", false], [`mag ${MIN}`, true],
     ["lo 3 -4", false], ["hi 3 -4", false], ["lo 5 5", false],
   ]],
+  ["bits", `cell B {
+    on and(a: Int, b: Int) [native] { return band(a, b) }
+    on or(a: Int, b: Int) [native] { return bor(a, b) }
+    on xor(a: Int, b: Int) [native] { return bxor(a, b) }
+    on not(a: Int) [native] { return bnot(a) }
+    on up(a: Int, b: Int) [native] { return shl(a, b) }
+    on down(a: Int, b: Int) [native] { return shr(a, b) }
+    on lowest(a: Int) [native] { return band(a, -a) }
+    on place(all: Int, cols: Int, left: Int, right: Int) [native] {
+        if cols == all { return 1 }
+        let free = band(all, bnot(bor(cols, bor(left, right))))
+        let count = 0
+        while free != 0 {
+            let bit = band(free, -free)
+            free = free - bit
+            count = count + place(all, cols + bit, shl(left + bit, 1), shr(right + bit, 1))
+        }
+        return count
+    }
+    on queens(n: Int) [native] { return place(shl(1, n) - 1, 0, 0, 0) }
+}`, ["and", "down", "lowest", "not", "or", "place", "queens", "up", "xor"], [
+    ["and 12 10", false], ["and -1 255", false], [`and ${MIN} -1`, false], ["or 12 10", false], ["or -8 3", false], ["xor 12 10", false], [`xor ${MAX} -1`, false],
+    ["not 0", false], ["not -1", false], [`not ${MAX}`, false], [`not ${MIN}`, false],
+    ["up 1 10", false], ["up 1 62", false], ["up 1 63", true], ["up 1 64", true], ["up 1 200", true], ["up -1 63", false], ["up -1 64", true], ["up 3 62", true],
+    ["up 5 0", false], ["up 0 63", false], ["up 1 -1", true], [`up ${MAX} 1`, true], ["up -5 3", false],
+    ["down 1024 3", false], ["down -1024 3", false], ["down -1 63", false], ["down 5 64", true], ["down -5 64", true], ["down 5 -1", true], [`down ${MIN} 63`, false], ["down 7 0", false],
+    ["lowest 12", false], ["lowest 0", false], [`lowest ${MIN}`, true],
+    ["queens 6", false], ["queens 8", false], ["queens 1", false],
+  ]],
   ["control flow", `cell C {
     on collatz(n: Int) [native] {
         let total = 0

@@ -16,7 +16,8 @@ function soma(mem, line) {
   const chunks = [];
   const t = Date.now();
   const r = run(module, {
-    args: ["soma", ...line.split(" ")],
+    // quotes as the page reads them: 'the cat' is one argument
+    args: ["soma", ...[...line.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3])],
     env: { SOMA_INNER: "1", NO_COLOR: "1", HOME: "/" },
     fs: mem,
     out: (_fd, b) => chunks.push(Buffer.from(b)),
