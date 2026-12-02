@@ -275,7 +275,7 @@ fn what_always_holds_is_proved_on_the_law_alone() {
     // an action that says nothing of a state the rule reads: not stated, with what to write
     let (out, code) = on_the_law("law_silent_on", "        and left(g) == old(left(g))\n", "");
     assert_eq!(code, 3, "{out}");
-    assert!(out.contains("? \"NIM-05\" The table never holds a negative number of matches: not stated — `BotForfeit` says nothing of `left`"), "{out}");
+    assert!(out.contains("? \"NIM-05\" The table never holds a negative number of matches: not stated — `BotForfeit` says nothing of `left` (write `effect BotForfeit(…): left(x) == old(left(x))` if it leaves it alone)"), "{out}");
 
     // a proof by nothing is no proof
     let (out, code) = on_the_law("law_never", "requires BotMove(g, n): bots_turn(g) and not over(g)", "requires BotMove(g, n): bots_turn(g) and not bots_turn(g)");

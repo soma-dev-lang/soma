@@ -210,7 +210,7 @@ Also: `run_process`, `env_var`, `list_dir`, `file_info`, `append_file`,
 `soma run --ephemeral` / `--exit-status`; `require !a || b` means `(!a) || b`
 (it read `!(a || b)`); edition 2027 refuses a `let` named like a memory slot.
 
-Soma 3.2.10: the 69,000-line case study passes `soma verify` (0 ✗): each
+Also in 3.3.0: the 69,000-line case study passes `soma verify` (0 ✗): each
 handler reads the state its rule is on, on the instance the rule's link
 names, just before the move. `verify` keeps a computed id handed to a
 handler as one id, and what a held status is known not to be.

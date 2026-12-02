@@ -194,8 +194,10 @@ the slot of another. So:
 - `soma law --prove` prints, under each rule proved on the law, `on the
   code: held` — or `not held` and why: a state no `maps` reads, an action
   no signal realizes yet, a law that says no `effect`. Never `proven`.
-  The table of `soma law` is unchanged: it runs no solver, and a status
-  that needs one does not belong in it;
+  The statuses of the table of `soma law` are unchanged: it runs no
+  solver, and a status that needs one does not belong in it. Under each
+  rule with an `always`, when the law says an effect, a line `proof` sends
+  to `soma law <file> --prove`;
 - the last line names what is outside: a write made in a test cell or by
   a handler run at start, and what a state reads of a `List` slot;
 - `soma verify --rules` remains the proof on the code itself, and says
@@ -233,3 +235,6 @@ that adds an `effect` to an action whose signal also plays another action
 - Whether `check` should refuse, under a law with effects, a plain cell
   that writes a slot read by a `maps`. To be measured on the corpus.
 - Effects over sums of several entities.
+- `soma verify --rules` does not take the effects as hypotheses: it proves
+  the code from the bodies, as before. The two proofs are apart.
+- `return refusal(…)` after a write (case 1) has no test of its own yet.

@@ -2587,7 +2587,11 @@ fn rule_block(s: &RuleStatus, laws: &[Law], realizations: &[Realization], full: 
     if !s.rule.about.is_empty() { out.push_str(&format!("             about    {}\n", s.rule.about.join(", "))); }
     if let Some(f) = &s.rule.requires { out.push_str(&format!("             formal   requires {}({}): {}\n", f.action, f.params.join(", "), f.text)); }
     for f in &s.rule.effects { out.push_str(&format!("             formal   effect {}({}): {}\n", f.action, f.params.join(", "), f.text)); }
-    if let Some(f) = &s.rule.always { out.push_str(&format!("             formal   always {}\n", f.text)); }
+    if let Some(f) = &s.rule.always {
+        out.push_str(&format!("             formal   always {}\n", f.text));
+        // RFC 0014: this table runs no solver — where the proof on the law is asked
+        if laws.iter().any(|l| l.rules.iter().any(|r| !r.effects.is_empty())) { out.push_str("             proof    on the law alone: `soma law <file> --prove` (then `held` on the code, or why not)\n"); }
+    }
     else { out.push_str("             monitor  none: the rule says nothing that always holds (`always p: …`) — `soma refute` cannot judge it\n"); }
     // RFC 0008: the laws the rule touches
     if full && laws.len() > 1 {

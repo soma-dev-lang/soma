@@ -17,7 +17,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 - [llms-learn.txt](https://soma-lang.dev/llms-learn.txt): the course — a cell, errors that name their fix, a proven limit, a checked lifecycle, an agent tested offline, a program written skeleton first
 - [llms-service.txt](https://soma-lang.dev/llms-service.txt): this file + [guarantees](https://soma-lang.dev/docs/guarantees.md) (proven / enforced / not covered) + [serving](https://soma-lang.dev/docs/serving.md) (routing, exposure, atomicity) + [operations](https://soma-lang.dev/docs/operations.md) (what kills the process, ports, exit codes, HTTP statuses, limits, Linux deploy) + every gotcha — what a service needs, ~100 KB
-- [llms-full.txt](https://soma-lang.dev/llms-full.txt): this file + full reference + every gotcha + every builtin, one fetch (~130 KB)
+- [llms-full.txt](https://soma-lang.dev/llms-full.txt): this file + full reference + every gotcha + every builtin, one fetch (~330 KB)
 - [llms-agents.txt](https://soma-lang.dev/llms-agents.txt): LLM agents — tools, capabilities, [task], hordes, budgets, mocks (`soma docs agents`); [llms-native.txt](https://soma-lang.dev/llms-native.txt): the `[native]` vocabulary, limits and costs (`soma docs native`)
 - [llms-skeleton.txt](https://soma-lang.dev/llms-skeleton.txt): large programs — `skeleton` / `flesh`, frames (`entry` / `internal`, `held`), holes, the brief, skeleton.lock, one law at a time (`--module`), the last line of `check`: what was NOT judged (`soma docs skeleton`)
 - [llms-law.txt](https://soma-lang.dev/llms-law.txt): business rules outside the code — the `.law` file, `realizes` / `under` / `exempt`, `soma law` (`soma docs law`); several laws: a module is a law — `uses` / `export` in the law, `skeleton X of Law` ([llms-modules.txt](https://soma-lang.dev/llms-modules.txt), `soma docs modules`); an agent in a ROLE — `soma --role chair next`, verdict first, `next:` last ([llms-roles.txt](https://soma-lang.dev/llms-roles.txt), `soma docs roles`)
@@ -1661,8 +1661,12 @@ A law declares, in this order:
 - `rule "ID" "sentence"`, and under it `about` (the actions, entities or
   terms it speaks of — each must be declared), `source`, `owner`, and its
   formal reading when it has one: `requires Action(params): condition`
-  (when the action is allowed) or `always p: condition` (what holds of
-  every entity).
+  (when the action is allowed), `always p: condition` (what holds of
+  every entity) or — 6.0 — `effect Action(params): condition` (what the
+  action changes);
+- 6.0, outside any rule: `define name(x: Entity): Bool = condition` (a
+  fact made of other facts) and `initially x: condition` (what holds of
+  an entity nothing has touched).
 
 "SAN-02" has a formal reading: its refusal is derived, nobody writes it.
 "SAN-05" stays a sentence: the code serves it and says where. A cell, a
@@ -1893,6 +1897,76 @@ as a parameter of the signal; the trace then gives it.
 
 You do not weaken a monitor, a trace or a test to make the table green:
 correct the body.
+
+## A whole rule: where an entity starts, what an action changes (6.0)
+
+`requires` says when; `always` says what never breaks. Neither says where
+an entity starts nor what an action CHANGES — so "who wins" stayed a
+sentence, and two lies that agree (one match less taken, one match less
+counted) passed everything but a test. Three words, all optional:
+
+```
+define over(g: Game): Bool = you_won(g) or bot_won(g)
+
+initially g: left(g) == 21 and taken_by_you(g) == 0 and taken_by_bot(g) == 0
+    and not bots_turn(g) and not over(g)
+
+rule "NIM-08" "A move takes its matches from the table into the mover's hand"
+    about  YourMove
+    effect YourMove(g, n): left(g) == old(left(g)) - n
+        and taken_by_you(g) == old(taken_by_you(g)) + n
+        and taken_by_bot(g) == old(taken_by_bot(g))
+
+rule "NIM-06" "Whoever takes the last match wins"
+    about  YourMove
+    effect YourMove(g, n): you_won(g) == (left(g) == 0) and not bot_won(g)
+```
+
+- A line that starts with `and` or `or` continues the formal line above.
+- `define` has no `maps`: it is unfolded where it is read, and reads only
+  what is declared above it.
+- `initially` is held against the skeleton by `soma check`: the `maps`
+  are read on an empty memory, and a skeleton that starts `left` at 20 is
+  refused with both numbers.
+- `effect` is derived like a guard — nobody writes the control. Each
+  `old(state(p))` is read when the signal is entered; each clause is
+  judged when it ends. One that does not hold is a refusal of kind `law`,
+  and everything the call wrote is undone:
+  ``your_take(): refused by the law, nothing is written — rule "NIM-08"
+  (…): when it ends, `left(g) == old(left(g)) - n` must hold — left is 19,
+  left was 21, the effect asks 18``.
+- `a == (condition)`, `a` a Bool state: both hold, or neither.
+- What an effect does not say of a state is not constrained. Write
+  `taken_by_bot(g) == old(taken_by_bot(g))` for what must stay.
+- From the first `effect` in the law, a signal is held to the keys it
+  writes: a state of an entity its action does not name must read what it
+  read before — and for a `silent` signal, every state of the law.
+
+**One signal per action.** An effect is judged when the signal ends, on
+what the whole body did. A signal that realizes `YourMove` and also plays
+the bot is judged on both moves and refused though honest; `soma check`
+warns. Give each action its own signal (`your_take`, `bot_take`) and let
+an entry that realizes nothing call them in turn. A `[task]` handler may
+not realize an action that has an effect (its steps commit one by one).
+
+**Proved on the law.** With the three words the law is enough to prove
+its `always` rules, reading no code:
+
+```
+soma law app.cell --prove     # needs Dafny; exit 0 proved, 1 not proved, 2 no Dafny, 3 not stated
+  ✓ "NIM-07" Every one of the 21 matches is on the table or in a hand: proved on the law — the base, YourMove, BotMove, BotForfeit
+      on the code: held — by the derived guards and effects, judged at each call
+```
+
+The base is `initially`; each step is "the rules before, the `requires`
+and the `effect`s of the action imply the rule after". `not stated` names
+the action that says nothing of a state the rule reads, and what to
+write. A law that contradicts itself proves nothing: `never started`,
+`never enabled` and `can never end` are named. On the code the word is
+`held`, never `proven`: the controls run when the program runs. And a
+wrong law is held as faithfully as a right one — reading the law, and
+each `maps`, stays with people. `soma verify --rules` remains the proof on
+the code itself.
 
 ## What `soma check` refuses
 
@@ -2796,7 +2870,7 @@ Also: `run_process`, `env_var`, `list_dir`, `file_info`, `append_file`,
 `soma run --ephemeral` / `--exit-status`; `require !a || b` means `(!a) || b`
 (it read `!(a || b)`); edition 2027 refuses a `let` named like a memory slot.
 
-Soma 3.2.10: the 69,000-line case study passes `soma verify` (0 ✗): each
+Also in 3.3.0: the 69,000-line case study passes `soma verify` (0 ✗): each
 handler reads the state its rule is on, on the instance the rule's link
 names, just before the move. `verify` keeps a computed id handed to a
 handler as one id, and what a held status is known not to be.
@@ -3387,6 +3461,8 @@ sit in `authorized` until someone acts.
 | **Serialized writers** | within each `soma serve` process, top-level handler invocations that write run one at a time: read-modify-write needs no lock. One that only reads runs beside them, on a snapshot of the last commit (see serving.md). Exception: a `[task]` handler (or tick) runs as steps and waits for each `think()` outside the lock — each step is serialized and atomic, the task as a whole is not (see serving.md). |
 | `require` / `ensure` / `fail` | raise; errors carry a `kind` a caller can branch on. |
 | **Guards derived from the law** | a signal bound to an action of the law (`realizes Payment(holder, n)`) is entered only when each rule `requires Payment(…): C` holds, C read through the skeleton's `maps`. Judged before the body, on every way into the handler (a call, `soma serve`, a test, `[native]`); a refused call raises kind `law` and writes nothing. |
+| **Effects derived from the law** (6.0) | a signal bound to an action is judged when it ends against each `effect Action(…): C` of the law — C read through the `maps`, `old(state(p))` being what was read when the signal was entered. One clause that does not hold is a refusal of kind `law`: everything the call wrote is undone. From the first `effect` in the law, a signal is also held to the keys it writes: a state of the law of an entity its action does not name (every state, for a `silent` signal) must read what it read before. Not held: what a state reads of a `List` slot; a write made by a test cell or a handler run at start. |
+| **Proved on the law, held on the code** (6.0) | `soma law app.cell --prove` proves each rule `always x: C` on the LAW alone, reading no code: `initially` implies it, and each action's `requires` and `effect`s carry it. It needs Dafny (exit 2 without). The verdict is `proved on the law`, `not proved` or `not stated`; on the code the word is `held` — by the controls above, at run time — never `proven`. A law that says the wrong thing is held as faithfully as a right one; that the law says what is meant, and that each `maps` reads the right thing, is read by people. |
 | Token budget | `set_budget(N)` stops `think()` when the budget is spent; a `set_budget` inside a model's tool call can only lower it. |
 | Exhaustive `match` | a missing sum-type arm is a `soma check` error, not a runtime surprise. |
 

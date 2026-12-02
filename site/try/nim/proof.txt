@@ -1,0 +1,10 @@
+the law alone — no code is read (lois/nim.law)
+  ✓ "NIM-05" The table never holds a negative number of matches: proved on the law — the base, YourMove, BotMove, BotForfeit
+      on the code: held — by the derived guards and effects, judged at each call
+  ✓ "NIM-07" Every one of the 21 matches is on the table or in a hand: proved on the law — the base, YourMove, BotMove, BotForfeit
+      on the code: held — by the derived guards and effects, judged at each call
+  ✓ "NIM-09" Never two winners: proved on the law — the base, YourMove, BotMove, BotForfeit
+      on the code: held — by the derived guards and effects, judged at each call
+3 rule(s) that say what always holds: 3 proved on the law, 0 not proved, 0 not stated
+(hypothesis: an action leaves alone the states of the entities it does not name — the law cannot say it; it is held at run time by the control of the keys written (RFC 0014 §3))
+(`held` is not `proved`: the controls are judged when the program runs, on the writes of signals under a skeleton. Outside it: a write made in a test cell or by a handler run at start, and what a state reads of a `List` slot. `soma verify --rules` proves the code itself. That the law says what is meant, and that each `maps` reads the right thing, stays with people.)

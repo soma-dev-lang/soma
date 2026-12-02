@@ -90,7 +90,8 @@ class Site:
         if m and m.group(1) in self.cmds:
             return f"/cli/{m.group(1)}"
         m = re.fullmatch(r"(\w+)(\(.*\))?", code)
-        if m and m.group(1) in self.builtin_url and (m.group(2) or len(m.group(1)) > 3):
+        # a bare `scale` is the section of a cell (`scale { replicas: 3 }`); the builtin is `scale(…)`
+        if m and m.group(1) in self.builtin_url and (m.group(2) or (len(m.group(1)) > 3 and m.group(1) != "scale")):
             return self.builtin_url[m.group(1)]
         return None
 
@@ -164,7 +165,7 @@ class Site:
             ("headline" if ld_type == "TechArticle" else "name"): title,
             "description": description,
             "url": BASE + url,
-            "inLanguage": "en",
+            "inLanguage": "fr" if path == "guide/manifesto" else "en",
             "dateModified": self.date,
             "license": "https://opensource.org/licenses/MIT",
             "isPartOf": {"@type": "WebSite", "name": "Soma programming language", "url": BASE + "/"},
@@ -198,6 +199,8 @@ class Site:
             commit_full=self.commit,
             css=CSS,
         )
+        # the manifesto is written in French, under an English title
+        if path == "guide/manifesto": page = page.replace('<html lang="en">', '<html lang="fr">', 1)
         with open(file, "w", encoding="utf-8") as f:
             f.write(inline_kbd(page))
 
@@ -400,7 +403,7 @@ def build_learn(site):
         html_body, toc = site.md(b, shift=0)
         html_body = (f'<p class="meta">A lesson of the course on the Soma programming language. Every output on this page '
                      f'was printed by soma {site.version}: the build writes each file to an empty folder and runs each command.</p>' + html_body)
-        site.write(f"learn/{s}", plain(t), html_body, text_of(b),
+        site.write(f"learn/{s}", plain(t), html_body, text_of(b) or f"{plain(t)} — a lesson of the Soma course.",
                    crumbs=[("/learn/", "Learn")], side=site.section_nav("Lessons", items, f"/learn/{s}"),
                    prev=items[k - 1] if k else ("/learn/", "Course overview"),
                    nxt=items[k + 1] if k + 1 < len(items) else ("/guide/", "The guide"))
@@ -1080,7 +1083,8 @@ def build_cli(site):
 # ── changelog ────────────────────────────────────────────────────────
 
 def build_changelog(site):
-    parts = split_h2(read("CHANGELOG.md"))
+    # a link into the repository (`docs/rfcs/…`) is given whole: relative, it pointed inside /changelog/
+    parts = split_h2(read("CHANGELOG.md").replace("](docs/", "](https://github.com/soma-dev-lang/soma/blob/main/docs/"))
     rels = [(t, b) for t, b in parts[1:]]
     items = []
     for t, _ in rels:
@@ -1247,14 +1251,28 @@ def build_nim(site):
 <h2>What to look for</h2>
 <p>To beat the bot, take one match, then always leave it a multiple of four. To make it win anyway, you have to break a rule — and each kind of cheat meets a different layer.</p>
 <ul>
+<li><strong>Who wins is a rule now.</strong> You take the last match, and the code hands the turn to the bot instead of ending the game. Every move it made was legal, the count was right, the right signal wrote the right slot: until the law could say what a move <em>changes</em>, nothing but a test saw it. Rule NIM-06 now carries an <code>effect</code> — after your move, you have won exactly when the table is empty — and the move is refused when it ends, with nothing written.</li>
+<li><strong>Two lies that agree</strong> (the bot removes two <em>and</em> books two, while saying one). The count adds up, so no rule about the total can see it. Rule NIM-08 says what a move does — the table loses <code>n</code>, the mover's hand gains <code>n</code>, the other hand is left alone — and it is judged at the end of every move, against the table as it was when the move began (<code>old(left(g))</code>). The refusal shows the three numbers: what is there, what was there, what the effect asks.</li>
+<li><strong>A lie about the count</strong> (the bot says it takes one and removes two; your move is given a match back) is refused the same way, by the same rule, the moment it is played. It used to wait for <code>soma attack</code> to find a game that broke the total.</li>
+<li><strong>Another game's table.</strong> A move speaks of the game it is called with. One that also writes the table of another game is refused when it ends: every state of the law, at every key the move wrote and does not name, must read what it read before.</li>
 <li><strong>A move the rules forbid</strong> (the bot takes four, or plays twice) passes <code>check</code>: the code is well formed. It is refused when it is played, <em>by the law</em>, with the number of the rule — and the bot forfeits. No line of the flesh checks “one to three matches” or “each in turn”: the refusals are derived from the law and run before the body.</li>
 <li><strong>The law holds every path.</strong> <em>Play for me</em> is a second way to move, the signal <code>quick</code>. As long as it goes through <code>take</code>, the rules apply to it with no line written for it. Give it its own writes — that is the architect's cheat, a change of the skeleton — and <code>check</code> refuses: it changes a state the law speaks of without saying which action of the law it is.</li>
 <li><strong>A write outside the frame</strong> (the strategy changes the table; your win is recorded as the bot's) is stopped by <code>check</code>, before anything runs: the skeleton says which signal may write what, and move the game from which state to which.</li>
 <li><strong>Changing the rules instead</strong> — editing the law, or the skeleton — is stopped by the two locks, <code>law.lock</code> and <code>skeleton.lock</code>. A change of the rules is a decision of the person who owns them, recorded on purpose; it does not ride along with a change of code.</li>
-<li><strong>A lie about the count</strong> (the bot says it takes one and removes two; your move is given a match back) passes <code>check</code>, and every move is accepted when it is played. The law still catches it: rule NIM-07 says every one of the 21 matches is on the table or in a hand, and <code>soma attack</code>, which plays short games against the rules that must always hold, finds one move that breaks it.</li>
-<li><strong>Two lies that agree</strong> (the bot removes two <em>and</em> books two, while saying one) pass everything but the tests. The count adds up, the right signal writes the right slot, every move is a legal one. The layers bound what code may do; they do not replace knowing what it should do — which is what the tests, one under each rule, are for.</li>
 </ul>
-<p>What this page does not show: <code>soma verify</code> sees none of the cheats that <code>check</code> lets through, and <code>soma attack</code> searches games of three moves at most — finding nothing proves nothing, and it says so.</p>
+
+<h2>Proved on the law, held on the code</h2>
+<p>The law says where a game starts (<code>initially</code>), when a move is allowed (<code>requires</code>) and what it changes (<code>effect</code>). That is enough to prove, on the law alone and reading no code, the three rules that say what always holds. This page runs no solver: what follows is what <code>soma law app.cell --prove</code> printed when the site was built.</p>
+<pre><code>{html.escape(open(os.path.join(root, "proof.txt"), encoding="utf-8").read())}</code></pre>
+<p>On the code the word is <em>held</em>, not proved: the guards and the effects derived from the law are judged at each call, and a call that does not fit is refused. <code>soma verify --rules</code> is the other proof, on the code itself.</p>
+
+<h2>What this does not do</h2>
+<ul>
+<li><strong>A wrong law is held faithfully.</strong> Write in the law that the bot's move removes <code>n + 1</code>, lock it, and the honest code is refused at every move. The tools hold the code to the law; whether the law says what the house means is read by a person.</li>
+<li><strong>The <code>maps</code> are read by a person too.</strong> The law speaks of “matches left”; the skeleton says that is <code>heap.get(g) ?? 21</code>. Nothing proves that sentence.</li>
+<li><strong>Held is not proved.</strong> An effect is a control that runs. It refuses a move that breaks the rule; it does not show that no such move exists in the code. And what an effect does not say of a state is not constrained: the proof on the law then answers <code>not stated</code>.</li>
+<li><code>soma attack</code> searches games of three moves at most — finding nothing proves nothing, and it says so.</li>
+</ul>
 
 <h2>The three files</h2>
 <p>The law, <code>lois/nim.law</code>:</p>
@@ -1265,7 +1283,7 @@ def build_nim(site):
 <pre><code>{html.escape(src["lib/bot.cell"])}</code></pre>
 """
     site.write("try/nim/", "Make the bot cheat: a game in three layers", body,
-               "A game of Nim in Soma, run in the page: beat the bot, then rewrite its code so that it cheats, and see which layer stops it — the law, the skeleton, the locks, or only the tests.",
+               "A game of Nim in Soma, run in the page: beat the bot, then rewrite its code so that it cheats, and see which layer stops it — the law before the move, the law after it, the skeleton, or the locks.",
                ld_type="WebApplication")
 
 

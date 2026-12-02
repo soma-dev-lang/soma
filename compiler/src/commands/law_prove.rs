@@ -263,8 +263,8 @@ pub fn cmd_law_prove(path: &PathBuf, rule: Option<&str>, json: bool, emit: Optio
         else if let Some(a) = steps.iter().find(|a| never.contains(&format!("ends:{}", a.name))) { ("not proved", format!("`{}` can never end: its `effect`s cannot hold together with its `requires`, so its step holds of nothing", a.name)) }
         else if let Some((where_, later)) = fell.get(&r.id) {
             // an action that says nothing of a state the rule reads
-            let silent: Vec<String> = where_.iter().filter(|p| *p != "the base").flat_map(|a| { let said = effects_of(a); read.iter().filter(move |s| !said.contains(*s)).map(move |s| format!("`{}` says nothing of `{}`", a, s)) }).collect();
-            if !silent.is_empty() { ("not stated", format!("{} — write its `effect` (`{}(x) == old({}(x))` if it leaves it alone)", silent.join(", "), read.iter().next().unwrap(), read.iter().next().unwrap())) }
+            let silent: Vec<String> = where_.iter().filter(|p| *p != "the base").flat_map(|a| { let said = effects_of(a); read.iter().filter(move |s| !said.contains(*s)).map(move |s| format!("`{}` says nothing of `{}` (write `effect {}(…): {}(x) == old({}(x))` if it leaves it alone)", a, s, a, s, s)) }).collect();
+            if !silent.is_empty() { ("not stated", silent.join(", ")) }
             else if *later { ("not proved", format!("{} — it needs a rule that is itself not proved", where_.iter().map(|p| if p == "the base" { p.clone() } else { format!("the step of `{}`", p) }).collect::<Vec<_>>().join(", "))) }
             else { ("not proved", where_.iter().map(|p| if p == "the base" { "the base: `initially` does not imply it".to_string() } else { format!("the step of `{}`: the rules before, its `requires` and its `effect`s do not imply the rule after", p) }).collect::<Vec<_>>().join("; ")) }
         } else { ("proved on the law", String::new()) };

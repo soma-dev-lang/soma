@@ -140,7 +140,7 @@ cell Cart {
 !soma check cart.cell
 ```
 
-Each of the 161 diagnostic codes has a page with a program that triggers it, the real output, and the fix: [Diagnostics](/errors/).
+Each diagnostic code — more than 180 — has a page with a program that triggers it, the real output, and the fix: [Diagnostics](/errors/).
 
 ## Set a limit. It holds.
 

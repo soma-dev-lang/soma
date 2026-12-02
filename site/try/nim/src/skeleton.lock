@@ -2,7 +2,7 @@
 # Written by `soma skeleton app.cell --freeze`; changed on purpose with `--amend`. Do not edit.
 file app.cell
 
-== Table sha256:3af00e8ef9d9d80a845032f2cbd11ae09fc6375a90b5d09458ab9aef5dc70afd core:3ae359c3420f89cb12071ecbf3d8063b5d50e51b3ad5ae4646bdc4d81f8a9fd1
+== Table sha256:23f4bb6a2940d92ac54b93dc3926a7c9b6b51864c06b978a7577803fe695d82e core:1d5865d3c3b9647cd950187281614301a1175834777e54fda87393ba40211177
 skeleton Table of Nim {
     memory {
         heap: Map<Game, Int> [persistent]
@@ -24,23 +24,28 @@ skeleton Table of Nim {
     maps taken_by_you(g) = (mine.get(g) ?? 0)
     maps taken_by_bot(g) = (its.get(g) ?? 0)
     maps bots_turn(g) = get_status(g) == "bots"
-    maps over(g) = get_status(g) == "you_won" || get_status(g) == "bot_won"
+    maps you_won(g) = get_status(g) == "you_won"
+    maps bot_won(g) = get_status(g) == "bot_won"
     face {
-        signal take(g: Game, n: Int) -> String  entry   writes heap, mine  moves bots -> you_won, yours -> bots, yours -> you_won  calls bot_take, choose, remaining  realizes YourMove(g, n)
+        signal take(g: Game, n: Int) -> String  entry   calls bot_take, choose, forfeit, remaining, your_take
         signal quick(g: Game) -> String  entry   calls choose, remaining, take
+        signal your_take(g: Game, n: Int) -> String  internal "only `take` calls it"  writes heap, mine  moves yours -> bots, yours -> you_won  calls remaining  realizes YourMove(g, n)
         signal bot_take(g: Game, n: Int) -> String  internal "only `take` calls it, once, after your move"  writes heap, its  moves bots -> bot_won, bots -> yours  calls remaining  realizes BotMove(g, n)
+        signal forfeit(g: Game) -> String  internal "only `take` calls it, when the bot's move was refused"  moves bots -> you_won  realizes BotForfeit(g)
         signal choose(left: Int) -> Int
         signal remaining(g: Game) -> Int  internal "a count, read by the moves"  reads heap
     }
     // type Game = String (nominal: never mixed with another type; build Game(x), read to_string(q); literals take its type)
     //~ take a7317c5525faeacf
-    //~ quick 9b335e217456c581
-    //~ bot_take 89612f1fab725a25
-    //~ choose 2eaca266bea84031
-    //~ remaining 4fa8eba4ed9c8cde
+    //~ quick 35b28fb18c712627
+    //~ your_take a02c5d69e1170c4f
+    //~ bot_take 565229cead90fdd3
+    //~ forfeit 30287f8436d375d0
+    //~ choose af5570f5a1810b7a
+    //~ remaining af5570f5a1810b7a
 }
 
 == soma.toml [verify] sha256:a78681d17878863957f88b0a41ac5637e2471f8ccc43d5c9dac6948d2142a0a3 core:a78681d17878863957f88b0a41ac5637e2471f8ccc43d5c9dac6948d2142a0a3
 package.edition = "2027"
 
-checksum sha256:621c60f1b60d515322c27c86e1b926190efd5bd61ac2858f61ecc872882bc6da
+checksum sha256:28a409cf6a5e0ba259daf6332439226fcff04fd70d36d3f28642928c3bf60828

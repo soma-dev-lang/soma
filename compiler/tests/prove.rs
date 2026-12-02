@@ -95,7 +95,7 @@ fn what_is_not_translated_is_named_and_not_counted_as_proven() {
 
 /// The game of site/try/nim/, in a folder of its own.
 fn nim(name: &str) -> std::path::PathBuf {
-    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../site/try/nim/src");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nim5");
     let d = std::env::temp_dir().join(format!("soma_prove_t_{}_nim_{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     for f in ["app.cell", "law.lock", "skeleton.lock", "soma.toml", "lois/nim.law", "lib/bot.cell"] {

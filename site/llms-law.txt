@@ -52,8 +52,12 @@ A law declares, in this order:
 - `rule "ID" "sentence"`, and under it `about` (the actions, entities or
   terms it speaks of — each must be declared), `source`, `owner`, and its
   formal reading when it has one: `requires Action(params): condition`
-  (when the action is allowed) or `always p: condition` (what holds of
-  every entity).
+  (when the action is allowed), `always p: condition` (what holds of
+  every entity) or — 6.0 — `effect Action(params): condition` (what the
+  action changes);
+- 6.0, outside any rule: `define name(x: Entity): Bool = condition` (a
+  fact made of other facts) and `initially x: condition` (what holds of
+  an entity nothing has touched).
 
 "SAN-02" has a formal reading: its refusal is derived, nobody writes it.
 "SAN-05" stays a sentence: the code serves it and says where. A cell, a
@@ -284,6 +288,76 @@ as a parameter of the signal; the trace then gives it.
 
 You do not weaken a monitor, a trace or a test to make the table green:
 correct the body.
+
+## A whole rule: where an entity starts, what an action changes (6.0)
+
+`requires` says when; `always` says what never breaks. Neither says where
+an entity starts nor what an action CHANGES — so "who wins" stayed a
+sentence, and two lies that agree (one match less taken, one match less
+counted) passed everything but a test. Three words, all optional:
+
+```
+define over(g: Game): Bool = you_won(g) or bot_won(g)
+
+initially g: left(g) == 21 and taken_by_you(g) == 0 and taken_by_bot(g) == 0
+    and not bots_turn(g) and not over(g)
+
+rule "NIM-08" "A move takes its matches from the table into the mover's hand"
+    about  YourMove
+    effect YourMove(g, n): left(g) == old(left(g)) - n
+        and taken_by_you(g) == old(taken_by_you(g)) + n
+        and taken_by_bot(g) == old(taken_by_bot(g))
+
+rule "NIM-06" "Whoever takes the last match wins"
+    about  YourMove
+    effect YourMove(g, n): you_won(g) == (left(g) == 0) and not bot_won(g)
+```
+
+- A line that starts with `and` or `or` continues the formal line above.
+- `define` has no `maps`: it is unfolded where it is read, and reads only
+  what is declared above it.
+- `initially` is held against the skeleton by `soma check`: the `maps`
+  are read on an empty memory, and a skeleton that starts `left` at 20 is
+  refused with both numbers.
+- `effect` is derived like a guard — nobody writes the control. Each
+  `old(state(p))` is read when the signal is entered; each clause is
+  judged when it ends. One that does not hold is a refusal of kind `law`,
+  and everything the call wrote is undone:
+  ``your_take(): refused by the law, nothing is written — rule "NIM-08"
+  (…): when it ends, `left(g) == old(left(g)) - n` must hold — left is 19,
+  left was 21, the effect asks 18``.
+- `a == (condition)`, `a` a Bool state: both hold, or neither.
+- What an effect does not say of a state is not constrained. Write
+  `taken_by_bot(g) == old(taken_by_bot(g))` for what must stay.
+- From the first `effect` in the law, a signal is held to the keys it
+  writes: a state of an entity its action does not name must read what it
+  read before — and for a `silent` signal, every state of the law.
+
+**One signal per action.** An effect is judged when the signal ends, on
+what the whole body did. A signal that realizes `YourMove` and also plays
+the bot is judged on both moves and refused though honest; `soma check`
+warns. Give each action its own signal (`your_take`, `bot_take`) and let
+an entry that realizes nothing call them in turn. A `[task]` handler may
+not realize an action that has an effect (its steps commit one by one).
+
+**Proved on the law.** With the three words the law is enough to prove
+its `always` rules, reading no code:
+
+```
+soma law app.cell --prove     # needs Dafny; exit 0 proved, 1 not proved, 2 no Dafny, 3 not stated
+  ✓ "NIM-07" Every one of the 21 matches is on the table or in a hand: proved on the law — the base, YourMove, BotMove, BotForfeit
+      on the code: held — by the derived guards and effects, judged at each call
+```
+
+The base is `initially`; each step is "the rules before, the `requires`
+and the `effect`s of the action imply the rule after". `not stated` names
+the action that says nothing of a state the rule reads, and what to
+write. A law that contradicts itself proves nothing: `never started`,
+`never enabled` and `can never end` are named. On the code the word is
+`held`, never `proven`: the controls run when the program runs. And a
+wrong law is held as faithfully as a right one — reading the law, and
+each `maps`, stays with people. `soma verify --rules` remains the proof on
+the code itself.
 
 ## What `soma check` refuses
 

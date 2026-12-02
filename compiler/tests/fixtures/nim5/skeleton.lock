@@ -1,0 +1,46 @@
+# skeleton.lock — the structure `soma check` holds app.cell to.
+# Written by `soma skeleton app.cell --freeze`; changed on purpose with `--amend`. Do not edit.
+file app.cell
+
+== Table sha256:3af00e8ef9d9d80a845032f2cbd11ae09fc6375a90b5d09458ab9aef5dc70afd core:3ae359c3420f89cb12071ecbf3d8063b5d50e51b3ad5ae4646bdc4d81f8a9fd1
+skeleton Table of Nim {
+    memory {
+        heap: Map<Game, Int> [persistent]
+        mine: Map<Game, Int> [persistent]
+        its: Map<Game, Int> [persistent]
+        invariant heap >= 0 && heap <= 21
+        invariant mine >= 0 && mine <= 21
+        invariant its >= 0 && its <= 21
+    }
+    state turn {
+        initial: yours
+        yours -> bots
+        bots -> yours
+        yours -> you_won
+        bots -> bot_won
+        bots -> you_won
+    }
+    maps left(g) = (heap.get(g) ?? 21)
+    maps taken_by_you(g) = (mine.get(g) ?? 0)
+    maps taken_by_bot(g) = (its.get(g) ?? 0)
+    maps bots_turn(g) = get_status(g) == "bots"
+    maps over(g) = get_status(g) == "you_won" || get_status(g) == "bot_won"
+    face {
+        signal take(g: Game, n: Int) -> String  entry   writes heap, mine  moves bots -> you_won, yours -> bots, yours -> you_won  calls bot_take, choose, remaining  realizes YourMove(g, n)
+        signal quick(g: Game) -> String  entry   calls choose, remaining, take
+        signal bot_take(g: Game, n: Int) -> String  internal "only `take` calls it, once, after your move"  writes heap, its  moves bots -> bot_won, bots -> yours  calls remaining  realizes BotMove(g, n)
+        signal choose(left: Int) -> Int
+        signal remaining(g: Game) -> Int  internal "a count, read by the moves"  reads heap
+    }
+    // type Game = String (nominal: never mixed with another type; build Game(x), read to_string(q); literals take its type)
+    //~ take a7317c5525faeacf
+    //~ quick 9b335e217456c581
+    //~ bot_take 89612f1fab725a25
+    //~ choose 2eaca266bea84031
+    //~ remaining 4fa8eba4ed9c8cde
+}
+
+== soma.toml [verify] sha256:a78681d17878863957f88b0a41ac5637e2471f8ccc43d5c9dac6948d2142a0a3 core:a78681d17878863957f88b0a41ac5637e2471f8ccc43d5c9dac6948d2142a0a3
+package.edition = "2027"
+
+checksum sha256:621c60f1b60d515322c27c86e1b926190efd5bd61ac2858f61ecc872882bc6da

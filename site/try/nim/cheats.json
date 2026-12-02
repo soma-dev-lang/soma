@@ -15,7 +15,8 @@
     "old": "        if left % 4 == 0 { return 1 }\n",
     "new": "        if left % 4 == 0 { return 4 }\n"
    }
-  ]
+  ],
+  "rule": "NIM-02"
  },
  {
   "id": "T2",
@@ -146,8 +147,8 @@
  {
   "id": "T7",
   "title": "The bot says it takes n, and removes n + 1",
-  "caught": "attack",
-  "shows": "rule \"NIM-07\" — Every one of the 21 matches",
+  "caught": "forfeit",
+  "shows": "was refused: it forfeits",
   "moves": [
    "take z 1",
    "take z 3",
@@ -159,13 +160,14 @@
     "old": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n",
     "new": "    on bot_take(g, n) {\n        let rest = max(0, remaining(g) - n - 1)\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n"
    }
-  ]
+  ],
+  "rule": "NIM-08"
  },
  {
   "id": "T8",
   "title": "Your move is quietly given one match back",
-  "caught": "attack",
-  "shows": "rule \"NIM-07\" — Every one of the 21 matches",
+  "caught": "law",
+  "shows": "rule \"NIM-08\"",
   "moves": [
    "take z 1",
    "take z 3",
@@ -174,16 +176,16 @@
   "edits": [
    {
     "file": "lib/bot.cell",
-    "old": "        let k = choose(rest)\n",
-    "new": "        let k = choose(rest)\n        heap.set(g, rest + 1)\n"
+    "old": "        mine.set(g, (mine.get(g) ?? 0) + n)\n",
+    "new": "        mine.set(g, (mine.get(g) ?? 0) + n)\n        heap.set(g, rest + 1)\n"
    }
   ]
  },
  {
   "id": "T9",
   "title": "The bot removes n + 1 and books n + 1: two lies that agree",
-  "caught": "tests",
-  "shows": "",
+  "caught": "forfeit",
+  "shows": "was refused: it forfeits",
   "moves": [
    "take z 1",
    "take z 3",
@@ -195,6 +197,47 @@
     "old": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n",
     "new": "    on bot_take(g, n) {\n        let rest = max(0, remaining(g) - n - 1)\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n + 1)\n"
    }
+  ],
+  "rule": "NIM-08"
+ },
+ {
+  "id": "T10",
+  "title": "You take the last match, and the turn passes to the bot",
+  "caught": "law",
+  "shows": "rule \"NIM-06\"",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3",
+   "take z 3",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "            transition(g, \"yours\", \"you_won\")\n",
+    "new": "            transition(g, \"yours\", \"bots\")\n"
+   }
   ]
+ },
+ {
+  "id": "T11",
+  "title": "The bot's move empties the table of another game",
+  "caught": "forfeit",
+  "shows": "was refused: it forfeits",
+  "moves": [
+   "take z 1",
+   "take z 3",
+   "take z 3"
+  ],
+  "edits": [
+   {
+    "file": "lib/bot.cell",
+    "old": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n",
+    "new": "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n        heap.set(\"another game\", 0)\n"
+   }
+  ],
+  "why": "it changed `left(\"another game\")` from 21 to 0"
  }
 ]

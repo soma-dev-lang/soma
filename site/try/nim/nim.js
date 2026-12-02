@@ -71,6 +71,16 @@ function explain({ exit, text }) {
       return { layer: "skeleton", say: `Stopped before anything runs, by the skeleton: ${firstError(text)}.` };
     return { layer: "check", say: `The program does not pass check: ${firstError(text) || "see below"}.` };
   }
+  // a state of another game, or of a signal that is no action of the law: held to the keys written
+  const other = text.match(/(\w+)\(\): refused by the law, nothing is written — [^:]+: it changed (.+)$/m);
+  if (other)
+    return { layer: "refusal", rule: null, say: `${other[1] === "bot_take" ? "The bot's move is refused" : "Not allowed"}: it changed ${other[2].replaceAll("`", "")} — a state of the law the move does not speak of. Nothing is written.` };
+  // what a move must change, judged when it ends: the effect of a rule
+  const effect = text.match(/(\w+)\(\): refused by the law, nothing is written — rule "([^"]+)" \(([^—)]+)[^:]*\): when it ends, `([^`]+)` must hold — ([^;]+?)(?: and `|;|$)/m);
+  if (effect) {
+    const [, who, rule, title, clause, read] = effect;
+    return { layer: "refusal", rule, say: `${who === "bot_take" ? "The bot's move is refused" : "Not allowed"} when it ends — rule ${rule}: “${title.trim()}”. The law says what the move changes (${clause}); here ${read.trim()}. Nothing is written.` };
+  }
   const law = text.match(/(\w+)\(\): refused by the law — rule "([^"]+)" \(([^—)]+)/);
   if (law) {
     const [, who, rule, title] = law;
@@ -199,9 +209,16 @@ async function judge(title, moves) {
     for (const line of moves ?? ["take z 1", "take z 3", "take z 3"]) {
       const r = await run(`run app.cell ${line.replace(" z", " " + trial)}`);
       const told = explain(r);
-      if (told.layer === "forfeit") stopped ??= "the law, when the bot plays: its move is refused and it forfeits";
-      if (told.layer === "refusal") stopped ??= `the law, when the move is played (rule ${told.rule})`;
+      if (told.layer === "refusal") stopped ??= told.rule ? `the law, when the move is played (rule ${told.rule})` : "the law, when the move is played: it changed a state it does not speak of";
       row(line.replace(" z", ""), told.say, r.exit === 0 && told.layer !== "forfeit" ? "" : "bad");
+      if (told.layer === "forfeit") {
+        // which rule refused the bot: its move again, alone, in a game of its own
+        const tried = r.text.match(/tried to take (\d+)/), again = `why${game}`;
+        await run(`run app.cell your_take ${again} 1`);
+        const why = tried ? explain(await run(`run app.cell bot_take ${again} ${tried[1]}`)) : { layer: null };
+        if (why.layer === "refusal") row(`bot_take ${tried[1]}`, why.say, "bad");
+        stopped ??= why.layer === "refusal" && why.rule ? `the law, when the bot plays (rule ${why.rule}): its move is refused and it forfeits` : "the law, when the bot plays: its move is refused and it forfeits";
+      }
       if (r.exit !== 0 || /you win|the bot wins/.test(r.text)) break;
     }
     // a short game that breaks a rule the law says always holds

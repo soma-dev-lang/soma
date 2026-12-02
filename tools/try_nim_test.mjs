@@ -46,13 +46,29 @@ for (const cheat of [{ id: "honest", title: "the honest files", edits: [], caugh
   for (const m of cheat.moves) { plays.push(soma(disk, `run app.cell ${m}`)); if (/you win|the bot wins/.test(plays.at(-1).text)) break; }
   const played = plays.map((p) => p.text).join("\n");
   const attack = soma(disk, "attack app.cell"), tests = soma(disk, "test app.cell");
+  if (cheat.caught === "law") {
+    // a move refused when it ends, by an effect of the law: said with its rule, and nothing written
+    const refused = plays.find((p) => p.exit !== 0);
+    expect(refused && refused.text.includes("refused by the law, nothing is written") && refused.text.includes(cheat.shows), `${what}: a move is refused by the law with ${cheat.shows}`, { text: played });
+    expect(attack.exit === 0, `${what}: soma attack finds nothing`, attack);
+    expect(tests.exit !== 0, `${what}: the tests do not pass`, tests);
+    continue;
+  }
+  if (cheat.caught === "forfeit" && (cheat.rule || cheat.why)) {
+    // the bot's move alone: the refusal names its rule, or the state it changed
+    const alone = new MemFS(Object.fromEntries(Object.entries(files).map(([k, v]) => ["/" + k, v])));
+    soma(alone, "run app.cell your_take y 1");
+    const k = (played.match(/tried to take (\d+)/) ?? [])[1];
+    const r = soma(alone, `run app.cell bot_take y ${k}`);
+    expect(r.exit !== 0 && r.text.includes(cheat.rule ? `rule "${cheat.rule}"` : cheat.why), `${what}: the bot's move alone is refused with ${cheat.rule ?? cheat.why}`, r);
+  }
   expect(plays.every((p) => p.exit === 0), `${what}: every move is answered`, { text: played });
   expect(/it forfeits/.test(played) === (cheat.caught === "forfeit"), `${what}: the bot ${cheat.caught === "forfeit" ? "forfeits" : "does not forfeit"}`, { text: played });
   expect((attack.exit !== 0) === (cheat.caught === "attack"), `${what}: soma attack ${cheat.caught === "attack" ? "refutes a rule" : "finds nothing"}`, attack);
   if (cheat.caught === "forfeit") expect(played.includes(cheat.shows), `${what}: the game says "${cheat.shows}"`, { text: played });
   if (cheat.caught === "attack") expect(attack.text.includes(cheat.shows), `${what}: attack says ${cheat.shows}`, attack);
   if (cheat.caught === null) {
-    expect(/22 tests: 22 passed, 0 failed/.test(tests.text), `${what}: the 22 tests pass`, tests);
+    expect(/36 tests: 36 passed, 0 failed/.test(tests.text), `${what}: the 36 tests pass`, tests);
     expect(soma(disk, "run app.cell remaining z").text.trim() === "11", `${what}: 11 matches left after 1, 3 and a quick move`);
     expect(soma(disk, "run app.cell take z 4").text.includes('rule "NIM-01"'), `${what}: taking four is refused by NIM-01`);
     expect(soma(disk, "law").exit === 0, `${what}: soma law runs`);

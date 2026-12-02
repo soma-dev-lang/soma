@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.0.0 — not released
+
+The law says a whole rule ([RFC 0014](docs/rfcs/0014-the-law-says-a-whole-rule.md)). A formal rule was a precondition or an invariance; a law could not say where an entity starts, what an action changes, or a fact made of other facts — so "who wins" stayed a sentence. Three words are added to a law; a program accepted by 5.3.1 is accepted and runs the same.
+
+- **`initially x: condition`** — what holds of an entity nothing has touched. `soma check` reads the `maps` on an empty memory and refuses a skeleton that starts elsewhere, showing both values; `soma verify --rules` proves it of the memory before any call.
+- **`effect Action(params): condition`**, which may read `old(state(p))` — what the action changes. The control is derived like a guard: read on entry, judged when the signal ends, one control per clause. A clause that does not hold is a refusal of kind `law`; everything the call wrote is undone. The message gives what is read, what was read and what the effect asks.
+- **`define name(x: Entity): Bool | Int = …`** — a fact made of other facts, unfolded where it is read. And `a == (condition)` for a Bool state.
+- **A signal is held to the keys it writes**, from the first `effect` in the law: a state of the law of an entity its action does not name must read what it read before; a `silent` signal leaves every state of the law as it was — held, where it was only declared.
+- **`soma law <file> --prove`** — each `always` rule proved on the law alone, reading no code: `initially` implies it, the `requires` and `effect`s of each action carry it. Verdicts `proved on the law`, `not proved` (the base, or the step of an action), `not stated` (an action says nothing of a state the rule reads — with what to write). A law that contradicts itself is named (`never started`, `never enabled`, `can never end`), not proved. Under each proved rule: `on the code: held`, or why not. Needs Dafny.
+- **`soma verify --rules`**: a verdict `unknown` per rule for a signal that is not translated (exit 3) — never "nothing to prove"; a rule is carried over a write (frame facts, asserted and proved); a signal that calls a signal that writes is proved, leaning on what the other keeps; the memory invariants are obligations; the base of the induction is proved; an obligation stated after a failed one of the same signal is `not judged apart`; a signal no call can enter is `never enabled`, not proved of nothing.
+- `soma check`: a `[task]` handler that realizes an action with an effect is refused; a signal whose action has an effect and that calls a signal of another action is warned (one signal per action).
+- The game of `/try/nim/` is under the new law: twelve cheats, none left to the tests alone.
+
+What this does not do: a wrong law is held as faithfully as a right one; `held` is not `proved`; the `maps` are read by people; a `List` slot is not held by the control of the keys written; `soma verify --rules` does not take the effects as hypotheses.
+
 ## 5.3.1 — 2026-12-01
 
 Twelve defects of the tools, met on a second field project — a trading automaton: 134 rules, 8 cells, about 200 signals, 4,404 assertions, 404 kept traces. No change of language; no check refuses more.

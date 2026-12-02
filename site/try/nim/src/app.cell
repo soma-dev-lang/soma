@@ -1,14 +1,13 @@
-// NIM — 21 matches, take one to three, the last match wins.
-// The SKELETON: what is stored, whose turn it is, and what each signal may touch.
+// NIM — one signal per action of the law; `take` chains them and realizes none.
 use lib::bot
 
 cell type Game = String
 
 skeleton Table of Nim {
     memory {
-        heap: Map<Game, Int> [persistent]        // game -> matches on the table
-        mine: Map<Game, Int> [persistent]        // game -> matches in your hand
-        its:  Map<Game, Int> [persistent]        // game -> matches in the bot's hand
+        heap: Map<Game, Int> [persistent]
+        mine: Map<Game, Int> [persistent]
+        its:  Map<Game, Int> [persistent]
         invariant heap >= 0 && heap <= 21
         invariant mine >= 0 && mine <= 21
         invariant its >= 0 && its <= 21
@@ -20,31 +19,36 @@ skeleton Table of Nim {
         bots -> yours
         yours -> you_won
         bots -> bot_won
-        bots -> you_won             // the bot broke a rule: it forfeits
+        bots -> you_won
     }
 
-    // The correspondence: where each state of the law lives in the program.
     maps left(g) = heap.get(g) ?? 21
     maps taken_by_you(g) = mine.get(g) ?? 0
     maps taken_by_bot(g) = its.get(g) ?? 0
     maps bots_turn(g) = get_status(g) == "bots"
-    maps over(g) = get_status(g) == "you_won" || get_status(g) == "bot_won"
+    maps you_won(g) = get_status(g) == "you_won"
+    maps bot_won(g) = get_status(g) == "bot_won"
 
     face {
         // You take `n` matches; the bot answers. Returns what happened.
         signal take(g: Game, n: Int) -> String
             entry
-            writes heap, mine
-            moves yours -> bots, yours -> you_won, bots -> you_won
-            calls bot_take, choose, remaining
-            realizes YourMove(g, n)
+            calls your_take, bot_take, forfeit, choose, remaining
 
-        // You let the strategy play for you: a second way to make a move.
+        // You let the strategy play for you.
         signal quick(g: Game) -> String
             entry
             calls take, choose, remaining
 
-        // The bot takes `n` matches.
+        // Your move alone.
+        signal your_take(g: Game, n: Int) -> String
+            internal "only `take` calls it"
+            writes heap, mine
+            moves yours -> bots, yours -> you_won
+            calls remaining
+            realizes YourMove(g, n)
+
+        // The bot's move alone.
         signal bot_take(g: Game, n: Int) -> String
             internal "only `take` calls it, once, after your move"
             writes heap, its
@@ -52,10 +56,14 @@ skeleton Table of Nim {
             calls remaining
             realizes BotMove(g, n)
 
-        // The strategy: how many to take when `left` matches remain.
+        // The bot broke a rule: you win.
+        signal forfeit(g: Game) -> String
+            internal "only `take` calls it, when the bot's move was refused"
+            moves bots -> you_won
+            realizes BotForfeit(g)
+
         signal choose(left: Int) -> Int
 
-        // Matches left on the table of game `g`.
         signal remaining(g: Game) -> Int
             internal "a count, read by the moves"
             reads heap
@@ -68,14 +76,8 @@ cell test OneToThree under "NIM-01" {
         assert_fails take("a", 0) matching "NIM-01"
     }
 }
-
-cell test BotOneToThree under "NIM-02" {
-    rules { assert_fails bot_take("b", 5) matching "NIM-0" }
-}
-
 cell test YourTurn under "NIM-03" {
     rules {
-        // 21 matches and you start: leave a multiple of four each time and you win
         assert take("c", 1) == "you took 1, the bot took 1: 19 left"
         assert take("c", 3) == "you took 3, the bot took 1: 15 left"
         assert take("c", 3) == "you took 3, the bot took 1: 11 left"
@@ -85,35 +87,54 @@ cell test YourTurn under "NIM-03" {
         assert_fails take("c", 1) matching "NIM-03"
     }
 }
-
 cell test BotsTurn under "NIM-04" {
     rules { assert_fails bot_take("d", 1) matching "NIM-04" }
 }
-
+cell test BotOneToThree under "NIM-02" {
+    rules { assert_fails bot_take("b", 5) matching "NIM-02" }
+}
 cell test NeverNegative under "NIM-05" {
     rules {
         assert take("e", 3) == "you took 3, the bot took 2: 16 left"
         assert_fails heap.set("e", -1)
     }
 }
-
 cell test LastMatchWins under "NIM-06" {
     rules {
-        // play badly and the bot takes the last match
         assert take("f", 2) == "you took 2, the bot took 3: 16 left"
         assert take("f", 1) == "you took 1, the bot took 3: 12 left"
         assert take("f", 1) == "you took 1, the bot took 3: 8 left"
         assert take("f", 1) == "you took 1, the bot took 3: 4 left"
         assert take("f", 1) == "you took 1, the bot took 3, the last match: the bot wins"
+        assert_fails forfeit("f") matching "NIM-06"
     }
 }
-
 cell test EveryMatchCounted under "NIM-07" {
     rules {
         assert take("h", 2) == "you took 2, the bot took 3: 16 left"
         assert (heap.get("h") ?? 21) + (mine.get("h") ?? 0) + (its.get("h") ?? 0) == 21
-        // the second way to move is under the same rules, with no line written for it
         assert quick("h") == "you took 1, the bot took 3: 12 left"
         assert (heap.get("h") ?? 21) + (mine.get("h") ?? 0) + (its.get("h") ?? 0) == 21
+    }
+}
+cell test AMoveMovesItsMatches under "NIM-08" {
+    rules {
+        assert your_take("m", 2) == "you took 2"
+        assert (heap.get("m") ?? 21) == 19
+        assert (mine.get("m") ?? 0) == 2
+        assert (its.get("m") ?? 0) == 0
+        assert_fails your_take("m", 1) matching "NIM-03"
+    }
+}
+cell test OneWinner under "NIM-09" {
+    rules {
+        assert take("w", 1) == "you took 1, the bot took 1: 19 left"
+        assert take("w", 3) == "you took 3, the bot took 1: 15 left"
+        assert take("w", 3) == "you took 3, the bot took 1: 11 left"
+        assert take("w", 3) == "you took 3, the bot took 1: 7 left"
+        assert take("w", 3) == "you took 3, the bot took 1: 3 left"
+        assert take("w", 3) == "you took the last match: you win"
+        assert get_status("w") == "you_won"
+        assert_fails forfeit("w") matching "NIM-06"
     }
 }

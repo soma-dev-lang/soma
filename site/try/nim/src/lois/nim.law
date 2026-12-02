@@ -1,5 +1,4 @@
-// The rules of the game. Written by the house, before any program:
-// it names no cell, no signal, no line of code.
+// The rules of the house — the game of twenty-one matches.
 law Nim
 
 entity Game "A game of Nim between you and the bot, named by its id."
@@ -8,10 +7,17 @@ state left(Game): Int          "Matches still on the table."
 state taken_by_you(Game): Int  "Matches in your hand."
 state taken_by_bot(Game): Int  "Matches in the bot's hand."
 state bots_turn(Game): Bool    "It is the bot's turn to play."
-state over(Game): Bool         "The game is finished."
+state you_won(Game): Bool      "You won the game."
+state bot_won(Game): Bool      "The bot won the game."
+
+define over(g: Game): Bool = you_won(g) or bot_won(g)
+
+initially g: left(g) == 21 and taken_by_you(g) == 0 and taken_by_bot(g) == 0
+    and not bots_turn(g) and not over(g)
 
 action YourMove(g: Game, n: Int) "You take n matches."
 action BotMove(g: Game, n: Int)  "The bot takes n matches."
+action BotForfeit(g: Game)       "The bot broke a rule: it loses."
 
 rule "NIM-01" "You take one, two or three matches, never more than are left"
     about    YourMove
@@ -44,12 +50,38 @@ rule "NIM-05" "The table never holds a negative number of matches"
     always   g: left(g) >= 0
 
 rule "NIM-06" "Whoever takes the last match wins; a player who breaks a rule forfeits"
-    about    Game
+    about    YourMove, BotMove, BotForfeit
     source   "Rules of the house, §3"
     owner    "the house"
+    requires BotForfeit(g): bots_turn(g) and not over(g)
+    effect YourMove(g, n): you_won(g) == (left(g) == 0) and not bot_won(g)
+        and bots_turn(g) == (left(g) > 0)
+    effect BotMove(g, n): bot_won(g) == (left(g) == 0) and not you_won(g)
+        and not bots_turn(g)
+    effect BotForfeit(g): you_won(g) and not bot_won(g)
+        and left(g) == old(left(g))
+        and taken_by_you(g) == old(taken_by_you(g))
+        and taken_by_bot(g) == old(taken_by_bot(g))
 
 rule "NIM-07" "Every one of the 21 matches is on the table or in a hand"
     about    Game
     source   "Rules of the house, §1"
     owner    "the house"
     always   g: left(g) + taken_by_you(g) + taken_by_bot(g) == 21
+
+rule "NIM-08" "A move takes its matches from the table into the mover's hand, and nothing else"
+    about    YourMove, BotMove
+    source   "Rules of the house, §1"
+    owner    "the house"
+    effect YourMove(g, n): left(g) == old(left(g)) - n
+        and taken_by_you(g) == old(taken_by_you(g)) + n
+        and taken_by_bot(g) == old(taken_by_bot(g))
+    effect BotMove(g, n): left(g) == old(left(g)) - n
+        and taken_by_bot(g) == old(taken_by_bot(g)) + n
+        and taken_by_you(g) == old(taken_by_you(g))
+
+rule "NIM-09" "Never two winners"
+    about    Game
+    source   "Rules of the house, §3"
+    owner    "the house"
+    always   g: not (you_won(g) and bot_won(g))
