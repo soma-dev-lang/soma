@@ -112,13 +112,26 @@ fn a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove() {
     // the strategy writes nothing, its frame says so, and it owes no proof
     let p = nim("honest");
     let (out, code) = soma(&p, &["prove", "app.cell"], true);
-    assert!(out.contains("✓ Table.bot_take keeps \"NIM-07\": proved"), "{out}");
+    // both rules are proved for the bot's move. NIM-05 is the one the solver did not carry over
+    // the write by itself: it is proved with the frame facts, which are asserted and proved
+    assert!(out.contains("✓ Table.bot_take keeps \"NIM-07\": proved") && out.contains("✓ Table.bot_take keeps \"NIM-05\": proved"), "{out}");
+    assert!(out.contains("with the frame facts Soma states after each write") && out.contains("none assumed"), "{out}");
     for (s, r) in [("take", "NIM-05"), ("take", "NIM-07"), ("quick", "NIM-05"), ("quick", "NIM-07")] {
         assert!(out.contains(&format!("? Table.{} keeps \"{}\": unknown — not translated: a call of", s, r)), "{out}");
     }
     assert!(out.contains("· Table.choose — not translated: a division") && out.contains("it owes no proof"), "{out}");
-    assert!(out.contains("6 obligation(s): 1 proved, 1 not proved, 4 unknown; 1 signal(s) owe none"), "{out}");
+    assert!(out.contains("6 obligation(s): 2 proved, 0 not proved, 4 unknown; 1 signal(s) owe none"), "{out}");
+    assert_eq!(code, 3, "{out}");
+    // the frame facts prove nothing that is false: a bot that removes one match more than it
+    // takes keeps neither rule, and neither is proved
+    let p = nim("one_more");
+    rewrite(&p, "lib/bot.cell", "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n", "    on bot_take(g, n) {\n        let rest = remaining(g) - n - 1\n");
+    let (out, code) = soma(&p, &["prove", "app.cell", "--emit", "dfy"], true);
     assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ Table.bot_take keeps \"NIM-05\": not proved") && out.contains("✗ Table.bot_take keeps \"NIM-07\": not proved"), "{out}");
+    // …and the model kept is the one that was judged: no frame fact in it, since they gained nothing
+    assert!(!out.contains("with the frame facts"), "{out}");
+    assert!(!std::fs::read_to_string(p.join("dfy/Program.dfy")).unwrap().contains("// frame:"), "{out}");
     // the cheat: the bot says it takes n and removes n + 1 — its body calls `max` and is not
     // translated any more. This printed "0 of 0 obligation(s) proved" and left with 0.
     let p = nim("t7");

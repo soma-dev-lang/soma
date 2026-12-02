@@ -60,12 +60,31 @@ syntactically, every state that reads only that field: no frame to prove,
 and the demonstration needs no hint. A `require` of a body and a move the
 machine forbids put every field back and return: a refusal writes nothing.
 
+A rule is `forall p: …` over the states; a write changes one key. The
+solver does not, by itself, apply the rule of before to the states of after
+(nothing in the goal names the state of before at the other keys), and an
+obligation that holds was left `not proved` — the bot's move of the game of
+`site/try/nim/` under "the table never holds a negative number of matches",
+with its bound `n <= left(g)` derived from the law and in the `requires`.
+So when an obligation fails, the model is written a second time with, after
+each write `slot[k] := v` and for each state of the law that reads the
+slot, the frame fact `forall x :: x != k ==> state(after, x) ==
+state(before, x)`. These are `assert`s: Dafny proves each one, none is
+assumed, and no hypothesis is added to any obligation. The second answer
+is kept only if every frame fact is proved and it proves more; the summary
+then says so (`--json`: `frame_facts`).
+
 ## Measured
 
 - Demonstration project (`soma init --law`): 3 obligations of 3 proved
   with no hint, in about a second; with the `require` that keeps the rule
   removed from the body, the obligation of that signal is not proved, and
   `soma attack` gives the trace.
+- The game of `site/try/nim/` (7 rules, 2 with an `always`, 4 signals):
+  the bot's move keeps both rules, proved with the frame facts; `take` and
+  `quick` are unknown (a call of a signal that writes is not translated);
+  the strategy owes nothing. A bot that removes one match more than it
+  takes: both obligations not proved.
 - Field project, reduced base (197 rules, 20 invariants, 56 signals, a
   skeleton frozen, flesh in progress): 0 invariant stated. Its states are
   queries over journals of facts — `List` slots, `filter`/`len`/`sum`,

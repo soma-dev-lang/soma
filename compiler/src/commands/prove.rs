@@ -37,6 +37,11 @@ struct World<'a> {
     takes: BTreeMap<String, Vec<String>>,
     /// field -> its Dafny type
     field_ty: BTreeMap<String, String>,
+    /// state function of the law -> the Dafny type of its key
+    state_key: BTreeMap<String, String>,
+    /// State the frame facts after each write (see `write`).
+    frame: bool,
+    writes: std::cell::Cell<usize>,
 }
 
 fn ident(s: &str) -> String {
@@ -215,6 +220,34 @@ impl World<'_> {
 
     /// The statements of a body. `back` is what a refusal does: the state
     /// goes back to what it was, and the signal returns.
+    /// `field[key] := value`. With `frame`, what the write leaves alone is
+    /// then stated, state of the law by state of the law: for every other
+    /// key, the state reads what it read before. These are `assert`s — Dafny
+    /// proves each one, nothing is assumed — and they are what the solver
+    /// lacks to carry a rule over a write (it does not instantiate the rule
+    /// of before on the states of after by itself).
+    fn write(&self, field: &str, key: &str, value: &str, pad: &str, out: &mut String) {
+        if !self.frame { out.push_str(&format!("{}{f} := {f}[{} := {}];
+", pad, key, value, f = field)); return; }
+        let n = self.writes.get();
+        self.writes.set(n + 1);
+        out.push_str(&format!("{}ghost var prev_{} := {};
+", pad, n, field));
+        out.push_str(&format!("{}ghost var key_{} := {};
+", pad, n, key));
+        out.push_str(&format!("{}{f} := {f}[{} := {}];
+", pad, key, value, f = field));
+        let map_of = self.field_ty.get(field).cloned().unwrap_or_default();
+        for (st, key_ty) in &self.state_key {
+            let Some(fields) = self.takes.get(st) else { continue };
+            if !fields.iter().any(|f| f == field) || !map_of.starts_with(&format!("map<{},", key_ty)) { continue; }
+            let before: Vec<String> = fields.iter().map(|f| if f == field { format!("prev_{}", n) } else { f.clone() }).collect();
+            out.push_str(&format!("{}assert forall x_{n}: {} :: x_{n} != key_{n} ==> {}({}, x_{n}) == {}({}, x_{n});  // frame: the write leaves the other keys alone
+",
+                pad, key_ty, st, fields.join(", "), st, before.join(", "), n = n));
+        }
+    }
+
     fn body(&self, stmts: &[ast::Spanned<Statement>], cell: &str, back: &str, has_result: bool, pad: &str, out: &mut String) -> R<()> {
         for s in stmts {
             match &s.node {
@@ -239,7 +272,7 @@ impl World<'_> {
                 Statement::MethodCall { target, method, args } => {
                     let Some(slot) = self.slots.get(cell).and_then(|m| m.get(target)) else { return Err(format!("`{}.{}()`, where `{}` is not a slot of `{}`", target, method, target, cell)) };
                     match (method.as_str(), args.len()) {
-                        ("set", 2) => out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, self.expr(&args[0].node, cell)?, self.expr(&args[1].node, cell)?, f = slot.field)),
+                        ("set", 2) => self.write(&slot.field, &self.expr(&args[0].node, cell)?, &self.expr(&args[1].node, cell)?, pad, out),
                         ("delete" | "remove", 1) => out.push_str(&format!("{}{f} := {f} - {{{}}};\n", pad, self.expr(&args[0].node, cell)?, f = slot.field)),
                         _ => return Err(format!("`{}.{}()` on a slot", target, method)),
                     }
@@ -249,7 +282,7 @@ impl World<'_> {
                         let Expr::Ident(t) = &target.node else { unreachable!() };
                         let slot = &self.slots[cell][t];
                         match (method.as_str(), args.len()) {
-                            ("set", 2) => out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, self.expr(&args[0].node, cell)?, self.expr(&args[1].node, cell)?, f = slot.field)),
+                            ("set", 2) => self.write(&slot.field, &self.expr(&args[0].node, cell)?, &self.expr(&args[1].node, cell)?, pad, out),
                             ("delete" | "remove", 1) => out.push_str(&format!("{}{f} := {f} - {{{}}};\n", pad, self.expr(&args[0].node, cell)?, f = slot.field)),
                             _ => return Err(format!("`{}.{}()` on a slot", t, method)),
                         }
@@ -264,7 +297,7 @@ impl World<'_> {
                         if !froms.iter().all(|f| edges.iter().any(|(a, b)| a == f && b == &to)) || froms.is_empty() { return Err(format!("a `transition` to `{}` along no edge of the machine", to)); }
                         let now = self.status(cell, &key)?;
                         out.push_str(&format!("{}if !({}) {{ {} return; }}  // the machine refuses the move\n", pad, froms.iter().map(|f| format!("{} == {}", now, dafny_string(f))).collect::<Vec<_>>().join(" || "), back));
-                        out.push_str(&format!("{}{f} := {f}[{} := {}];\n", pad, key, dafny_string(&to), f = field));
+                        self.write(field, &key, &dafny_string(&to), pad, out);
                     }
                     other => { let d = format!("{:?}", other); return Err(format!("the statement `{}…`", d.chars().take(40).collect::<String>())); }
                 },
@@ -310,9 +343,9 @@ pub struct Model {
 }
 
 /// The Dafny model of the program and of what its law says always holds.
-pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>) -> Model {
+pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool) -> Model {
     let mut w = World { program, slots: BTreeMap::new(), machines: BTreeMap::new(), queries: BTreeSet::new(), records: BTreeMap::new(),
-        touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new() };
+        touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new(), state_key: BTreeMap::new(), frame, writes: Default::default() };
     let cells: Vec<&ast::CellDef> = program.cells.iter().map(|c| &c.node).filter(|c| c.kind != ast::CellKind::Test).collect();
     let mut left_out: Vec<(String, String)> = Vec::new();
     // record types: one variant, simple fields
@@ -445,6 +478,7 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
                     let f = format!("st_{}", ident(&m.node.state));
                     let fields: Vec<String> = w.touched.borrow().iter().cloned().collect();
                     out.push_str(&format!("function {}({}): {} {{ {} }}\n", f, w.params_of(&fields).into_iter().chain([format!("{}: {}", ident(&m.node.param), entity_ty(&decl.entity))]).collect::<Vec<_>>().join(", "), ret, e));
+                    w.state_key.insert(f.clone(), entity_ty(&decl.entity));
                     w.takes.insert(f, fields);
                     states_ok.insert(m.node.state.clone());
                 }
@@ -604,28 +638,44 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
         stop(format!("nothing to prove{}: a rule is proven when it says what always holds (`always p: …`) and each of its states is mapped", rule.map(|r| format!(" for the rule \"{}\"", r)).unwrap_or_default()));
     }
     let hints = hints_of(&root);
-    let m = model(&program, &loaded.laws, &monitors, &hints);
     let dir = emit.cloned().unwrap_or_else(|| std::env::temp_dir().join(format!("soma_prove_{}", std::process::id())));
     if let Err(e) = std::fs::create_dir_all(&dir) { stop(format!("cannot write {}: {}", dir.display(), e)); }
     let file = dir.join("Program.dfy");
-    if let Err(e) = std::fs::write(&file, &m.text) { stop(format!("cannot write {}: {}", file.display(), e)); }
-
     // the judge
-    let ran = std::process::Command::new("dafny").args(["verify", "--verification-time-limit", "30"]).arg(&file).output();
-    let (judged, failed_lines, raw): (bool, BTreeSet<usize>, String) = match ran {
-        Err(_) => (false, BTreeSet::new(), String::new()),
-        Ok(o) => {
-            let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-            let mut lines = BTreeSet::new();
-            // `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
-            for l in text.lines().filter(|l| l.contains("Related location") && l.contains("postcondition")) {
-                if let Some(n) = l.split('(').nth(1).and_then(|x| x.split(',').next()).and_then(|x| x.parse::<usize>().ok()) { lines.insert(n); }
+    let judge = |m: &Model| -> (bool, BTreeSet<usize>, String) {
+        if let Err(e) = std::fs::write(&file, &m.text) { stop(format!("cannot write {}: {}", file.display(), e)); }
+        match std::process::Command::new("dafny").args(["verify", "--verification-time-limit", "30"]).arg(&file).output() {
+            Err(_) => (false, BTreeSet::new(), String::new()),
+            Ok(o) => {
+                let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                let mut lines = BTreeSet::new();
+                // `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
+                for l in text.lines().filter(|l| l.contains("Related location") && l.contains("postcondition")) {
+                    if let Some(n) = l.split('(').nth(1).and_then(|x| x.split(',').next()).and_then(|x| x.parse::<usize>().ok()) { lines.insert(n); }
+                }
+                if !text.contains("Dafny program verifier finished") { stop(format!("dafny did not read the model ({}):\n{}", file.display(), text.lines().take(12).collect::<Vec<_>>().join("\n"))); }
+                (true, lines, text)
             }
-            if !text.contains("Dafny program verifier finished") { stop(format!("dafny did not read the model ({}):\n{}", file.display(), text.lines().take(12).collect::<Vec<_>>().join("\n"))); }
-            (true, lines, text)
         }
     };
-    let other_errors = raw.lines().filter(|l| l.contains(": Error")).filter(|l| !l.contains("postcondition could not be proved")).count();
+    let others = |raw: &str| raw.lines().filter(|l| l.contains(": Error")).filter(|l| !l.contains("postcondition could not be proved")).count();
+    let mut m = model(&program, &loaded.laws, &monitors, &hints, false);
+    let (judged, mut failed_lines, mut raw) = judge(&m);
+    // An obligation the solver did not carry over a write: asked again with
+    // the frame facts stated after each write. They are asserted, never
+    // assumed, so the second answer is kept only if Dafny proves every one
+    // of them and no obligation is lost; else the first answer stands.
+    let mut framed = false;
+    if judged && !failed_lines.is_empty() {
+        let m2 = model(&program, &loaded.laws, &monitors, &hints, true);
+        let (_, failed2, raw2) = judge(&m2);
+        if others(&raw2) == 0 && failed2.len() < failed_lines.len() {
+            m = m2; failed_lines = failed2; raw = raw2; framed = true;
+        } else {
+            let _ = std::fs::write(&file, &m.text);
+        }
+    }
+    let other_errors = others(&raw);
     let verdict = |o: &Obligation| if !judged { "not judged" } else if failed_lines.contains(&o.line) { "not proved" } else { "proved" };
     let proved = m.obligations.iter().filter(|o| verdict(o) == "proved").count();
     let not_proved = m.obligations.iter().filter(|o| verdict(o) == "not proved").count();
@@ -639,6 +689,8 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             // kept apart: what is owed, what is proved, what failed, what is unknown; and what owes nothing
             "counts": { "obligations": m.obligations.len() + m.unknown.len(), "proved": proved, "not_proved": not_proved, "unknown": m.unknown.len(),
                         "rules_not_stated": m.rules_left_out.len(), "no_obligation": m.inert.len() },
+            // the frame facts Soma stated after each write were needed (each is proved by Dafny, none is assumed)
+            "frame_facts": framed,
             "proven": judged && not_proved == 0 && other_errors == 0 && m.unknown.is_empty() && m.rules_left_out.is_empty(),
             "not_translated": m.left_out.iter().map(|(w, why)| serde_json::json!({ "what": w, "why": why })).collect::<Vec<_>>(),
             "rules_not_stated": m.rules_left_out.iter().map(|(r, why)| serde_json::json!({ "rule": r, "why": why })).collect::<Vec<_>>(),
@@ -664,6 +716,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
         } else {
             println!("{} obligation(s): {} proved, {} not proved, {} unknown; {} signal(s) owe none — the model: {}", m.obligations.len() + m.unknown.len(), proved, not_proved, m.unknown.len(), m.inert.len(), file.display());
             println!("(proved on the model Soma derives from the program: guards and contracts hold on entry, a refusal writes nothing. `not proved` is not `refuted`: `soma attack` looks for the trace.)");
+            if framed { println!("(with the frame facts Soma states after each write — \"the other keys read what they read\" — each one proved by Dafny, none assumed)"); }
             if !m.unknown.is_empty() || !m.rules_left_out.is_empty() {
                 println!("NOT PROVEN as a whole: {} obligation(s) unknown{} — what is not translated is neither proved nor refuted",
                     m.unknown.len(), if m.rules_left_out.is_empty() { String::new() } else { format!(", {} rule(s) not stated", m.rules_left_out.len()) });
