@@ -502,6 +502,10 @@ pub struct Method {
     pub calls: BTreeSet<String>,
     /// the signals it calls that are not translated and change nothing: given every value
     pub any: BTreeSet<String>,
+    /// the lines of the lemma "its guards, its contract and the rules cannot
+    /// hold together". Dafny is expected NOT to prove it: if it does, the
+    /// signal can never be entered and its obligations hold of nothing.
+    pub never: (usize, usize),
 }
 
 pub struct Model {
@@ -821,7 +825,7 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
     // is itself translated, so a round goes on while it translates one more.
     let back = all_fields.iter().map(|f| format!("{f} := before_{f};", f = f)).chain(["refused := true;".to_string()]).collect::<Vec<_>>().join(" ");
     let unchanged = if all_fields.is_empty() { "true".to_string() } else { all_fields.iter().map(|f| format!("{f} == old({f})", f = f)).collect::<Vec<_>>().join(" && ") };
-    struct Made { text: String, ens: Vec<(String, usize)>, refusal: usize, calls: BTreeSet<String>, any: BTreeSet<String>, pre: String }
+    struct Made { text: String, ens: Vec<(String, usize)>, refusal: usize, calls: BTreeSet<String>, any: BTreeSet<String>, pre: String, params: Vec<String>, pre_call: Option<String> }
     let mut made_of: BTreeMap<String, Made> = BTreeMap::new();
     let mut failed: BTreeMap<String, String> = BTreeMap::new();
     loop {
@@ -872,7 +876,9 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
                 t.push_str(&body);
                 t.push_str("  }\n\n");
                 let meth = Meth { name: name.clone(), arity: params.len(), ret, pre: (!pre.is_empty()).then(|| format!("Pre_{}", name)) };
-                Ok((Made { text: t, ens, refusal, calls: w.calls.borrow().clone(), any: w.any.borrow().clone(), pre }, meth, pre_fields))
+                let names: Vec<String> = params.iter().map(|p| p.split(':').next().unwrap_or("").trim().to_string()).collect();
+                let pre_call = meth.pre.as_ref().map(|p| format!("Program.{}({})", p, pre_fields.iter().cloned().chain(names).collect::<Vec<_>>().join(", ")));
+                Ok((Made { text: t, ens, refusal, calls: w.calls.borrow().clone(), any: w.any.borrow().clone(), pre, params, pre_call }, meth, pre_fields))
             })();
             match made {
                 Ok((m, meth, pre_fields)) => {
@@ -888,18 +894,32 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         if !grew { break; }
     }
     let mut obligations: Vec<Obligation> = starts.into_iter().map(|(rule, line)| Obligation { signal: START.to_string(), rule, line }).collect();
-    let mut methods = Vec::new();
+    let mut methods: Vec<Method> = Vec::new();
+    let mut never: Vec<(String, String)> = Vec::new();
     for s in &sigs {
         let who = format!("{}.{}", s.cell, s.decl.name);
         if let Some(m) = made_of.remove(&who) {
             out.push_str(&m.pre);
             let base = out.lines().count();
             for (rule, line) in m.ens { obligations.push(Obligation { signal: who.clone(), rule, line: base + line }); }
-            methods.push(Method { signal: who.clone(), span: (base + 1, base + m.text.lines().count()), refusal: base + m.refusal, calls: m.calls, any: m.any });
+            methods.push(Method { signal: who.clone(), span: (base + 1, base + m.text.lines().count()), refusal: base + m.refusal, calls: m.calls, any: m.any, never: (0, 0) });
             out.push_str(&m.text);
+            // A proof by nothing is no proof: can the signal be entered at all? The lemma says it
+            // cannot — its guards, its contract and the rules never hold together — and Dafny is
+            // expected to fail to prove it.
+            let mut l = format!("lemma Never_{}_{}({})\n", ident(s.cell), ident(&s.decl.name), all_fields.iter().map(|f| format!("{}: {}", f, w.field_ty[f])).chain(m.params.iter().cloned()).collect::<Vec<_>>().join(", "));
+            if let Some(p) = &m.pre_call { l.push_str(&format!("  requires {}\n", p)); }
+            for (_, p) in &invs { l.push_str(&format!("  requires {}\n", p)); }
+            l.push_str("  ensures false  // expected NOT to be proved: the signal can be entered\n{}\n");
+            never.push((who, l));
         } else if let Some(e) = failed.remove(&who) { left_out.push((who, e)); }
     }
     out.push_str("}\n");
+    for (who, l) in never {
+        let base = out.lines().count();
+        if let Some(x) = methods.iter_mut().find(|x| x.signal == who) { x.never = (base + 1, base + l.lines().count()); }
+        out.push_str(&l);
+    }
     for (slot, why) in untyped {
         // a slot left out makes every signal that touches it fail to translate: said once, here
         left_out.push((format!("slot {}", slot), why));
@@ -941,9 +961,12 @@ fn read_answer(m: &Model, raw: &str) -> (BTreeMap<(String, String), String>, usi
     let mut spoiled: BTreeMap<String, String> = BTreeMap::new();
     let mut loose = 0;
     let lines: Vec<&str> = raw.lines().collect();
+    // the signals Dafny could not show to be closed: every one, when all is well
+    let mut enabled: BTreeSet<&String> = BTreeSet::new();
     for (i, l) in lines.iter().enumerate() {
         if !l.contains(": Error") { continue; }
         let at = line_of(l);
+        if let Some(x) = at.and_then(|n| m.methods.iter().find(|x| x.never.0 <= n && n <= x.never.1)) { enabled.insert(&x.signal); continue; }
         let inside = at.and_then(|n| m.methods.iter().find(|x| x.span.0 <= n && n <= x.span.1));
         if l.contains("postcondition could not be proved") {
             // the `ensures` it names: `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
@@ -957,6 +980,13 @@ fn read_answer(m: &Model, raw: &str) -> (BTreeMap<(String, String), String>, usi
                 format!("inside its body, line {} of the model: {}", at.unwrap_or(0), what)
             }); }
             None => loose += 1,
+        }
+    }
+    // RFC 0014: a signal whose guards, contract and rules cannot hold together is never entered.
+    // Every obligation about it holds of nothing: it is named, and is not a proof.
+    if raw.contains("Dafny program verifier finished") {
+        for x in m.methods.iter().filter(|x| x.never != (0, 0) && !enabled.contains(&x.signal)) {
+            spoiled.insert(x.signal.clone(), "never enabled: its derived guards, its contract and the rules cannot hold together, so it is proved of no call — a rule that contradicts itself or another (`soma law`)".to_string());
         }
     }
     // The solver judges the `ensures` of a method in order and, past one it did not prove, goes

@@ -286,7 +286,7 @@ mod tests {
         Spanned::new(
             CellDef {
                 maps: vec![],
-                law_guards: vec![],
+                law_guards: vec![], law_effects: vec![],
                 of: None,
                 kind: CellKind::Cell,
                 name: name.to_string(),

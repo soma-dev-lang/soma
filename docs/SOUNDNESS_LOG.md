@@ -77,4 +77,31 @@ seen on the game of `site/try/nim/`.
   `a_signal_that_calls_another_leans_on_what_the_other_is_proved_to_keep`.
 - **"0 of 0 obligation(s) proved", exit 0**, for a body the translation
   did not read: now `unknown`, rule by rule, exit 3.
+- **Proved of no call.** A law whose `requires` of an action cannot hold
+  (`bots_turn(g) and not bots_turn(g)`) made every obligation of the signal
+  that realizes it true of nothing: 37 of 37 proved, exit 0, and its
+  callers with it. For each translated signal the model now states "its
+  derived guards, its contract and the rules cannot hold together" and
+  expects the solver to FAIL to prove it. Where it is proved, the
+  obligations of the signal are `not proved — never enabled`, and those of
+  its callers fall with them. Found by the reviewer of the 6.0 work (case
+  E17). Pinned by `a_signal_that_can_never_be_entered_is_not_proved_of_nothing`.
+  Limit: "not shown to be closed" is not "shown to be open" — a time limit
+  on that lemma counts as open.
 
+## 6.0 in progress — the effects of the law (RFC 0014, not released)
+
+- **`silent` was declared, not held.** A `silent` signal whose frame
+  `writes` a slot a `maps` reads could change a state of the law; E0138
+  let it pass, since it names it. From the first `effect` in the law of a
+  program, a `silent` signal that changes what a state of the law reads at
+  a key it wrote is refused when it ends (kind `law`), and its writes
+  undone. Same control for a signal that realizes an action and changes a
+  state of an entity it is not called with. Pinned by
+  `a_signal_is_held_to_the_keys_it_writes`.
+  Limits, said in the RFC: a program whose law has no `effect` is not held
+  this way (nothing changes for it); a `List` slot has no key, and what a
+  state reads of one is not held; an entity is recognised by the text of
+  its key among the arguments.
+- **An effect was shown `served … (derived)` before it was judged** — one
+  commit (74fa36b9), never released. It is judged since the next.

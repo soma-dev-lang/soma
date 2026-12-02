@@ -1338,7 +1338,8 @@ fn cond_states(c: &Cond, out: &mut Vec<String>) {
 
 /// A condition of the law over the names of a signal: `not frozen(holder)`.
 fn cond_text(c: &Cond, bind: &dyn Fn(&str) -> String) -> String {
-    let leaf = |o: &Operand| match o { Operand::State(s, p) => format!("{}({})", s, bind(p)), Operand::Param(p) => bind(p), Operand::Int(n) => n.to_string(), Operand::Sum(_) => String::new() };
+    let state = |s: &str, p: &str| match s.strip_prefix(OLD) { Some(b) => format!("old({}({}))", b, bind(p)), None => format!("{}({})", s, bind(p)) };
+    let leaf = |o: &Operand| match o { Operand::State(s, p) => state(s, p), Operand::Param(p) => bind(p), Operand::Int(n) => n.to_string(), Operand::Sum(_) => String::new() };
     let operand = |o: &Operand| match o {
         Operand::Sum(ts) => ts.iter().enumerate().map(|(i, (minus, t))| format!("{}{}", if i == 0 { "" } else if *minus { " - " } else { " + " }, leaf(t))).collect::<String>(),
         o => leaf(o),
@@ -1347,9 +1348,14 @@ fn cond_text(c: &Cond, bind: &dyn Fn(&str) -> String) -> String {
         Cond::Not(a) => format!("not {}", match **a { Cond::And(..) | Cond::Or(..) => format!("({})", cond_text(a, bind)), _ => cond_text(a, bind) }),
         Cond::And(a, b) => format!("{} and {}", match **a { Cond::Or(..) => format!("({})", cond_text(a, bind)), _ => cond_text(a, bind) }, match **b { Cond::Or(..) => format!("({})", cond_text(b, bind)), _ => cond_text(b, bind) }),
         Cond::Or(a, b) => format!("{} or {}", cond_text(a, bind), cond_text(b, bind)),
-        Cond::Holds(s, p) => format!("{}({})", s, bind(p)),
+        Cond::Holds(s, p) => state(s, p),
         Cond::Cmp(l, op, r) => format!("{} {} {}", operand(l), op, operand(r)),
     }
+}
+
+/// The clauses of a condition: what `and` joins at the top.
+fn clauses(c: &Cond, out: &mut Vec<Cond>) {
+    match c { Cond::And(a, b) => { clauses(a, out); clauses(b, out); } other => out.push(other.clone()) }
 }
 
 /// RFC 0003, obligation 1 — the derived guard. For each signal bound to an
@@ -1362,7 +1368,7 @@ pub fn derive(program: &mut Program, root: &Path) {
     let Ok(manifest) = crate::pkg::manifest::Manifest::load(&root.join("soma.toml")) else { return };
     if manifest.law.files.is_empty() { return; }
     let loaded = load(Some(&manifest), root);
-    let formal: Vec<&Rule> = loaded.laws.iter().flat_map(|l| l.rules.iter()).filter(|r| r.requires.is_some()).collect();
+    let formal: Vec<&Rule> = loaded.laws.iter().flat_map(|l| l.rules.iter()).filter(|r| r.requires.is_some() || !r.effects.is_empty()).collect();
     if formal.is_empty() { return; }
     let actions: Vec<&ActionDecl> = loaded.laws.iter().flat_map(|l| l.actions.iter()).collect();
     // state -> (the cell that maps it, the parameter, the expression)
@@ -1376,7 +1382,8 @@ pub fn derive(program: &mut Program, root: &Path) {
     collect(&program.cells, &mut maps);
     fn build(c: &Cond, arg: &dyn Fn(&str) -> Option<GuardOperand>, maps: &BTreeMap<String, (String, String, Spanned<Expr>)>) -> Option<GuardCond> {
         let state = |s: &str, p: &str| -> Option<GuardOperand> {
-            let (cell, param, expr) = maps.get(s)?;
+            // RFC 0014: `old left` is the state `left`, read when the signal is entered
+            let (cell, param, expr) = maps.get(s.strip_prefix(OLD).unwrap_or(s))?;
             Some(GuardOperand::State { name: s.to_string(), cell: cell.clone(), param: param.clone(), expr: expr.clone(), arg: Box::new(arg(p)?) })
         };
         let leaf = |o: &Operand| -> Option<GuardOperand> {
@@ -1396,6 +1403,7 @@ pub fn derive(program: &mut Program, root: &Path) {
     fn attach(cells: &mut [Spanned<CellDef>], formal: &[&Rule], actions: &[&ActionDecl], maps: &BTreeMap<String, (String, String, Spanned<Expr>)>) {
         for c in cells.iter_mut() {
             let mut guards: Vec<LawGuard> = Vec::new();
+            let mut effects: Vec<LawGuard> = Vec::new();
             for s in &c.node.sections {
                 let Section::Face(face) = &s.node else { continue };
                 for d in &face.declarations {
@@ -1404,8 +1412,7 @@ pub fn derive(program: &mut Program, root: &Path) {
                     for (name, args) in &frame.bindings {
                         let Some(action) = actions.iter().find(|a| &a.name == name) else { continue };
                         if action.params.len() != args.len() { continue; }
-                        for rule in formal.iter().filter(|r| r.requires.as_ref().is_some_and(|f| &f.action == name)) {
-                            let Some(f) = &rule.requires else { continue };
+                        for (rule, f, effect) in formal.iter().flat_map(|r| r.requires.iter().map(move |f| (r, f, false)).chain(r.effects.iter().map(move |f| (r, f, true)))).filter(|(_, f, _)| &f.action == name) {
                             if f.params.len() != args.len() { continue; }
                             // the rule's own names for the action's parameters, bound by position
                             let arg_text = |p: &str| f.params.iter().position(|x| x == p).map(|i| args[i].clone());
@@ -1425,6 +1432,19 @@ pub fn derive(program: &mut Program, root: &Path) {
                                      else if let Ok(n) = a.parse::<i64>() { GuardOperand::Int(n) }
                                      else { GuardOperand::Param(a) })
                             };
+                            if effect {
+                                // one control per clause: a refusal names the clause that does not hold
+                                let mut parts = Vec::new();
+                                clauses(&f.cond, &mut parts);
+                                for part in &parts {
+                                    let Some(cond) = build(part, &arg, maps) else { continue };
+                                    effects.push(LawGuard {
+                                        signal: sig.name.clone(), rule: rule.id.clone(), sentence: rule.text.clone(), source: rule.source.clone(),
+                                        shown: cond_text(part, &|p| arg_text(p).unwrap_or_else(|| p.to_string())), cond,
+                                    });
+                                }
+                                continue;
+                            }
                             let Some(cond) = build(&f.cond, &arg, maps) else { continue };
                             guards.push(LawGuard {
                                 signal: sig.name.clone(), rule: rule.id.clone(), sentence: rule.text.clone(), source: rule.source.clone(),
@@ -1435,6 +1455,7 @@ pub fn derive(program: &mut Program, root: &Path) {
                 }
             }
             c.node.law_guards = guards;
+            c.node.law_effects = effects;
             for s in c.node.sections.iter_mut() { if let Section::Interior(i) = &mut s.node { attach(&mut i.cells, formal, actions, maps); } }
         }
     }
@@ -2350,6 +2371,40 @@ pub fn analyse(program: &Program, laws: &[Law], tests_beside: &BTreeMap<String, 
                         message: format!("`initially {}: {}` does not hold of an entity nothing has touched: {} — the law says where an entity starts and the skeleton starts it elsewhere: change the default of the `maps` (or the initial state of the machine), or ask the owner of the law", m.var, clause, seen) }),
                     None => report.issues.push(Issue { kind: "law_initially_unread", warning: true, span,
                         message: format!("`initially {}: {}` is not judged by `check`: {} — `soma verify --rules` proves it of the memory before any call", m.var, clause, seen) }),
+                }
+            }
+        }
+    }
+
+    // RFC 0014 §3, cases 0 and 2: an effect is judged when the signal ends, on what the whole body did
+    {
+        let with_effect: BTreeSet<&String> = laws.iter().flat_map(|l| l.rules.iter()).flat_map(|r| r.effects.iter()).map(|f| &f.action).collect();
+        fn tasks(cells: &[Spanned<CellDef>], out: &mut BTreeSet<(String, String)>) {
+            for c in cells {
+                for x in &c.node.sections {
+                    match &x.node {
+                        Section::OnSignal(on) if on.properties.iter().any(|p| p == "task") => { out.insert((c.node.name.clone(), on.signal_name.clone())); }
+                        Section::Interior(i) => tasks(&i.cells, out),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut task: BTreeSet<(String, String)> = BTreeSet::new();
+        tasks(&program.cells, &mut task);
+        for view in &cells {
+            for (sig, span) in &view.signals {
+                let Some(frame) = &sig.frame else { continue };
+                let Some((action, _)) = frame.bindings.iter().find(|(a, _)| with_effect.contains(a)) else { continue };
+                if task.contains(&(view.name.clone(), sig.name.clone())) {
+                    report.issues.push(Issue { kind: "law_effect_task", warning: false, span: *span,
+                        message: format!("`{}.{}` is a `[task]` handler and realizes `{}`, whose effect is judged when the signal ends: the steps of a task are kept one by one, so there is no one \"after\" to judge — let the task call a signal that realizes `{}` in one go", view.name, sig.name, action, action) });
+                }
+                for callee in &frame.calls {
+                    let Some((other, _)) = view.signals.iter().find(|(o, _)| &o.name == callee) else { continue };
+                    let Some((theirs, _)) = other.frame.as_ref().and_then(|f| f.bindings.iter().find(|(a, _)| a != action)) else { continue };
+                    report.issues.push(Issue { kind: "law_effect_composed", warning: true, span: *span,
+                        message: format!("`{}` realizes `{}`, whose effect is judged when `{}` ends, and calls `{}`, which realizes `{}`: the effect of `{}` will be judged on both moves, and an honest body refused — give each action its own signal, and let an entry that realizes nothing call them in turn", sig.name, action, sig.name, callee, theirs, action) });
                 }
             }
         }

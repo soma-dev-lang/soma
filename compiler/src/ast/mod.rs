@@ -125,6 +125,10 @@ pub struct CellDef {
     /// The guards derived from the law for the signals of this cell (RFC
     /// 0003): set when the program is loaded, never written in the source.
     pub law_guards: Vec<LawGuard>,
+    /// RFC 0014: the controls derived from the `effect`s of the law — one per
+    /// clause, judged when the signal ends. A state named `old …` is read
+    /// when the signal is entered.
+    pub law_effects: Vec<LawGuard>,
     /// `skeleton Invoices of Invoice { … }` (RFC 0008): the law — the module —
     /// this cell realizes.
     pub of: Option<String>,

@@ -125,6 +125,14 @@ The solver judges the `ensures` of a method in order and, past one it did
 not prove, goes on as if it held. An obligation of the same signal stated
 after a failed one is therefore `not proved — not judged apart`, never ✓.
 
+### Never enabled
+
+A signal whose derived guards, contract and rules cannot hold together is
+entered by no call, and every obligation about it holds of nothing. For
+each translated signal a lemma states exactly that, and the solver is
+expected not to prove it. Where it does, the obligations of the signal
+are `not proved — never enabled`, and its callers fall with it.
+
 ### The base
 
 "Every signal keeps the rule" proves it of every state the program reaches

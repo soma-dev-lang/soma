@@ -105,3 +105,124 @@ fn initially_is_proved_of_the_memory_before_any_call() {
     assert!(out.contains("✓ the memory before any call holds \"initially g: left(g) == 21 and taken_by_you(g) == 0 and taken_by_bot(g) == 0 and not bots_turn(g) and not over(g)\": proved"), "{out}");
     assert!(out.contains("✓ the memory before any call holds \"NIM-09\": proved"), "{out}");
 }
+
+/// `soma test` on the game with one more test cell: (output, exit code).
+fn play(p: &std::path::Path, asserts: &[&str]) -> (String, i32) {
+    let mut s = std::fs::read_to_string(p.join("app.cell")).unwrap();
+    s.push_str(&format!("\ncell test Played {{\n    rules {{\n{}    }}\n}}\n", asserts.iter().map(|a| format!("        {}\n", a)).collect::<String>()));
+    std::fs::write(p.join("app.cell"), s).unwrap();
+    let (out, _) = soma(p, &["test", "app.cell"]);
+    // the cases of the game itself were written for an honest game: only this cell is read
+    let mine = out.split("test Played ...").nth(1).unwrap_or("").split("\ntest ").next().unwrap_or("").split("\n\n").next().unwrap_or("").to_string();
+    let code = if !mine.is_empty() && !mine.contains('✗') { 0 } else { 1 };
+    (if code == 0 { mine } else { out }, code)
+}
+
+const BOT: &str = "    on bot_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        its.set(g, (its.get(g) ?? 0) + n)\n";
+const YOU: &str = "    on your_take(g, n) {\n        let rest = remaining(g) - n\n        heap.set(g, rest)\n        mine.set(g, (mine.get(g) ?? 0) + n)\n";
+const FORFEIT: &str = "assert take(\"x\", 3) == \"you took 3, the bot tried to take 2 and was refused: it forfeits, you win\"";
+/// after a refused move of the bot: your three matches are taken, none of the bot's writes is left
+const UNDONE: [&str; 3] = ["assert (heap.get(\"x\") ?? 21) == 18", "assert (its.get(\"x\") ?? 0) == 0", "assert (heap.get(\"x\") ?? 21) + (mine.get(\"x\") ?? 0) + (its.get(\"x\") ?? 0) == 21"];
+
+#[test]
+fn an_effect_is_judged_when_the_signal_ends_and_a_refusal_writes_nothing() {
+    // the honest game is refused nowhere
+    let p = nim("honest");
+    let (out, code) = play(&p, &["assert take(\"x\", 3) == \"you took 3, the bot took 2: 16 left\""]);
+    assert_eq!(code, 0, "{out}");
+
+    // the bot says it takes n and removes n + 1: refused by NIM-08 when it ends; under the `try`
+    // of `take` everything it wrote is undone, and the bot forfeits
+    let p = nim("says_n_removes_more");
+    rewrite(&p, "lib/bot.cell", BOT, &BOT.replace("remaining(g) - n\n", "remaining(g) - n - 1\n"));
+    let (out, code) = play(&p, &[FORFEIT, UNDONE[0], UNDONE[1], UNDONE[2]]);
+    assert_eq!(code, 0, "{out}");
+
+    // two lies that agree — one match less taken, one match less counted: every sum is right,
+    // and only what the action must CHANGE refuses it. Both states are shown, before and after
+    let p = nim("two_lies");
+    rewrite(&p, "lib/bot.cell", YOU, &YOU.replace("remaining(g) - n\n", "remaining(g) - n + 1\n").replace("+ n)\n", "+ n - 1)\n"));
+    let (out, code) = play(&p, &["assert_fails your_take(\"y\", 3) matching \"NIM-08\"", "assert (heap.get(\"y\") ?? 21) == 21", "assert (mine.get(\"y\") ?? 0) == 0", "assert get_status(\"y\") != \"bots\""]);
+    assert_eq!(code, 0, "{out}");
+    let (out, _) = soma(&p, &["run", "app.cell", "your_take", "z", "3"]);
+    assert!(out.contains("your_take(): refused by the law, nothing is written — rule \"NIM-08\""), "{out}");
+    assert!(out.contains("when it ends, `left(g) == old(left(g)) - n` must hold — left is 19, left was 21"), "{out}");
+    assert!(out.contains("`taken_by_you(g) == old(taken_by_you(g)) + n` must hold — taken_by_you is 2, taken_by_you was 0"), "{out}");
+
+    // you take the last match and the body gives the turn to the bot: who wins is a rule now
+    let p = nim("last_match");
+    rewrite(&p, "lib/bot.cell", "            transition(g, \"yours\", \"you_won\")\n", "            transition(g, \"yours\", \"bots\")\n");
+    let (out, code) = soma(&p, &["test", "app.cell"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("your_take(): refused by the law, nothing is written — rule \"NIM-06\""), "{out}");
+
+    // an effect is not a decoration: a law that says the bot's move takes one match more
+    // refuses the honest body
+    let p = nim("law_asks_more");
+    rewrite(&p, "lois/nim.law", "    effect BotMove(g, n): left(g) == old(left(g)) - n\n", "    effect BotMove(g, n): left(g) == old(left(g)) - n - 1\n");
+    let (out, code) = play(&p, &[FORFEIT, UNDONE[0], UNDONE[1], UNDONE[2]]);
+    assert_eq!(code, 0, "{out}");
+
+    // `old(…)` of an entity nothing has touched is what the `maps` give there (21), and each
+    // call inside reads its own: the first move of a game passes (the honest game above)
+}
+
+#[test]
+fn a_signal_is_held_to_the_keys_it_writes() {
+    // the bot's move also writes the table of ANOTHER game: its action names one game
+    let p = nim("other_game");
+    rewrite(&p, "lib/bot.cell", BOT, &format!("{}        heap.set(\"other\", 5)\n", BOT));
+    let (out, code) = play(&p, &[FORFEIT, UNDONE[0], UNDONE[1], UNDONE[2], "assert (heap.get(\"other\") ?? 21) == 21"]);
+    assert_eq!(code, 0, "{out}");
+    rewrite(&p, "lib/bot.cell", "        let answer = try { bot_take(g, k) }\n", "        let answer = try { bot_take(g, k) }\n        if answer.error != () { return answer.error }\n");
+    let (out, _) = soma(&p, &["run", "app.cell", "take", "w", "3"]);
+    assert!(out.contains("the action it realizes speaks of the entities it is called with, and leaves the states of every other as they were: it changed `left(\"other\")` from 21 to 5"), "{out}");
+
+    // a `silent` signal is no action of the law: it leaves every state of the law as it was —
+    // held, where it was only declared
+    let p = nim("silent_writes");
+    rewrite(&p, "app.cell", "        signal choose(left: Int) -> Int\n", "        signal choose(left: Int) -> Int\n\n        signal tidy(g: Game) -> String\n            silent \"housekeeping: it is no move of the game\"\n            writes heap\n");
+    rewrite(&p, "lib/bot.cell", "    on choose(left) {", "    on tidy(g) {\n        heap.set(g, 4)\n        return \"tidied\"\n    }\n\n    on choose(left) {");
+    let (out, code) = play(&p, &["assert_fails tidy(\"s\") matching \"silent\"", "assert (heap.get(\"s\") ?? 21) == 21"]);
+    assert_eq!(code, 0, "{out}");
+    let (out, _) = soma(&p, &["run", "app.cell", "tidy", "s2"]);
+    assert!(out.contains("tidy(): refused by the law, nothing is written — it is `silent`, no action of the law, and leaves every state of the law as it was: it changed `left(\"s2\")` from 21 to 4"), "{out}");
+    // …and one that writes what it read is left alone
+    rewrite(&p, "lib/bot.cell", "        heap.set(g, 4)\n", "        heap.set(g, heap.get(g) ?? 21)\n");
+    let (out, code) = soma(&p, &["run", "app.cell", "tidy", "s3"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn check_says_where_an_effect_would_be_judged_on_two_moves() {
+    // `your_take` plays the bot too: its effect would be judged on both moves
+    let p = nim("composed");
+    rewrite(&p, "app.cell", "            realizes YourMove(g, n)\n", "            realizes YourMove(g, n)\n            calls bot_take\n");
+    let (out, _) = soma(&p, &["check", "app.cell"]);
+    assert!(out.contains("`your_take` realizes `YourMove`, whose effect is judged when `your_take` ends, and calls `bot_take`, which realizes `BotMove`: the effect of `YourMove` will be judged on both moves"), "{out}");
+    // a task commits step by step: there is no one "after"
+    let p = nim("task");
+    rewrite(&p, "lib/bot.cell", "    on forfeit(g) {", "    on forfeit(g) [task] {");
+    let (out, code) = soma(&p, &["check", "app.cell"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("is a `[task]` handler and realizes `BotForfeit`, whose effect is judged when the signal ends"), "{out}");
+}
+
+#[test]
+fn a_signal_that_can_never_be_entered_is_not_proved_of_nothing() {
+    if !dafny() { return; }
+    // a rule that contradicts itself: the bot can never move. Every obligation of its signal
+    // held of no call at all, and was printed proved (37 of 37, exit 0).
+    let p = nim("never");
+    rewrite(&p, "lois/nim.law", "requires BotMove(g, n): bots_turn(g) and not over(g)", "requires BotMove(g, n): bots_turn(g) and not bots_turn(g)");
+    let (out, code) = soma(&p, &["prove", "app.cell"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ Table.bot_take keeps \"NIM-05\": not proved — never enabled: its derived guards, its contract and the rules cannot hold together"), "{out}");
+    assert!(!out.lines().any(|l| l.contains('✓') && l.contains("Table.bot_take")), "{out}");
+    assert!(out.contains("✗ Table.take keeps \"NIM-05\": not proved — it calls `Table.bot_take`"), "{out}");
+    // the honest game: every signal can be entered, nothing is lost
+    let p = nim("enabled");
+    let (out, code) = soma(&p, &["prove", "app.cell"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("37 obligation(s): 37 proved, 0 not proved, 0 unknown")), "{out}");
+}

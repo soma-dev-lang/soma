@@ -172,6 +172,8 @@ const ERROR_KINDS: &[(&str, &str)] = &[
     ("module_flow", "what the frames show between modules and nothing refuses: a re-entrant flow, a listener that can fail, a copy (reported as the warning W0020 law_warning)"),
     // RFC 0014
     ("law_initially", "the skeleton starts an entity elsewhere than the `initially` of the law says"),
+    ("law_effect_task", "a `[task]` handler realizes an action of the law that has an `effect`"),
+    ("law_effect_composed", "a signal whose action has an `effect` calls a signal that realizes another action (reported as the warning W0020 law_warning)"),
     ("law_initially_unread", "an `initially` that `check` cannot read on an empty memory (reported as the warning W0020 law_warning)"),
 ];
 

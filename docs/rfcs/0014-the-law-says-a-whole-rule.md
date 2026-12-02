@@ -89,8 +89,16 @@ that `realizes` the action.
   every state of the law, held and no longer only declared. The writes of
   a call inside that itself realizes an action belong to that call, which
   was judged.
-- A refused effect names the rule and the clause, and shows the state
-  before and after: `left(g): 21 → 19, the effect asks 18`.
+- A refused effect names the rule and the clause — one control per clause
+  joined by `and` — and shows each state it read, now and as it was:
+  ``rule "NIM-08" (…): when it ends, `left(g) == old(left(g)) - n` must
+  hold — left is 19, left was 21``.
+- The control of the keys written is on from the first `effect` in the
+  laws of the program; a program whose law has none runs as before. It
+  holds the keys of Map slots and the moves of machines (what the journal
+  can undo by key). A `List` slot has no key: what a state reads of one is
+  not held. An entity "the arguments name" is a key equal to the text of
+  an argument of the signal.
 - What an effect does not say of a state is not constrained at run time.
   There is NO implicit frame: the proof on the law (§4) then answers `not
   stated` for a rule that reads that state. The author writes
@@ -175,7 +183,12 @@ the slot of another. So:
 Reading and correspondence (the `maps`) stay with people; the last line
 of the outputs keeps saying so.
 
-## Diagnostics (to be numbered when written)
+## Diagnostics
+
+Kinds, in `checker/codes.rs`: `law_initially` (error), `law_initially_unread`
+(warning), `law_effect_task` (error), `law_effect_composed` (warning). The
+errors of the law itself are those of `soma law`. At run time a refused
+effect and a key written outside the action are errors of kind `law`.
 
 - `initially` not satisfied by the `maps` (error, `check`).
 - a `define` that reads itself or one declared below (error, the law).
