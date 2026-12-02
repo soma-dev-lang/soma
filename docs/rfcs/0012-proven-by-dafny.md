@@ -106,6 +106,32 @@ caller goes on and reads `.error`.
   gives, per obligation, `calls` and `any_value_of`.
 - No `assume` is written anywhere in the model.
 
+### The memory invariants
+
+`invariant heap >= 0 && heap <= 21` in a `memory` block holds of every
+value the slot stores, and is checked at each write. `soma verify` bounds
+each value by itself (intervals): it cannot prove one that holds because
+of a derived guard (`n <= left(g)`) or of a rule of the law (a hand never
+holds more than 21 because table and hands make 21). Here each invariant
+over ONE slot that is a Map of Ints, made of comparisons and sums, is one
+more thing every signal keeps: a `requires` and an `ensures` beside the
+rules, proved with them, under the same verdicts. Another form is named
+(`not stated here`) and left to the check at each write; it does not
+change the way out. Asked for one rule (`soma prove app.cell "ID"`), the
+statement is that rule alone. The two engines stay apart: `soma verify
+--strict` keeps its ⚠ and its verdict, and points here.
+
+The solver judges the `ensures` of a method in order and, past one it did
+not prove, goes on as if it held. An obligation of the same signal stated
+after a failed one is therefore `not proved — not judged apart`, never ✓.
+
+### The base
+
+"Every signal keeps the rule" proves it of every state the program reaches
+only if it holds where the program starts. One obligation per rule and per
+invariant is stated of `the memory before any call`: nothing stored, every
+machine in its initial state — what the defaults of the `maps` give.
+
 ## Measured
 
 - Demonstration project (`soma init --law`): 3 obligations of 3 proved
@@ -113,7 +139,8 @@ caller goes on and reads `.error`.
   removed from the body, the obligation of that signal is not proved, and
   `soma attack` gives the trace.
 - The game of `site/try/nim/` (7 rules, 2 with an `always`, 4 signals):
-  6 obligations of 6 proved, with the frame facts — the bot's move, `take`
+  20 obligations of 20 proved (2 rules and 3 memory invariants, for the
+  start and 3 signals), with the frame facts when one rule is asked alone — the bot's move, `take`
   which calls it under a `try`, `quick` which calls `take`; the strategy
   owes nothing and is given every value. A bot that removes one match more
   than it takes: its 2 obligations not proved, and the 4 of its callers

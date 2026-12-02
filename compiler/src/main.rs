@@ -1658,6 +1658,11 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                         if let checker::verify::VerifyCheck::Warning(m) = c { println!("  ⚠ {}", m); }
                     }
                 }
+                // this engine bounds each value by itself; an invariant that holds because of a
+                // rule of the law (or of a derived guard) is proved by the other one
+                if all_results.iter().any(|r| r.checks.iter().any(|c| matches!(c, checker::verify::VerifyCheck::Warning(m) if m.starts_with("invariant ") && m.contains("runtime-checked")))) {
+                    println!("  (a memory invariant that holds because of the law is proved by `soma verify --rules`, which states it for every signal; this verdict does not read that proof)");
+                }
             }
             for n in &hole_notes { println!("{}", n); }
             println!("VERIFY FAILED — {}", why.join("; "));

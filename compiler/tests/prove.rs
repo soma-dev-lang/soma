@@ -58,7 +58,7 @@ fn every_signal_keeps_the_rule_and_a_body_that_does_not_is_not_proved() {
     let (out, code) = soma(&p, &["prove", "app.cell"], true);
     assert_eq!(code, 0, "{out}");
     for s in ["Desk.close", "Shop.capture", "Shop.refund"] { assert!(out.contains(&format!("✓ {} keeps \"PAY-03\": proved", s)), "{out}"); }
-    assert!(out.contains("3 obligation(s): 3 proved, 0 not proved, 0 unknown; 0 signal(s) owe none"), "{out}");
+    assert!(out.contains("12 obligation(s): 12 proved, 0 not proved, 0 unknown; 0 signal(s) owe none"), "{out}");
     assert!(!out.contains("NOT PROVEN"), "{out}");
     // the body no longer keeps the rule
     rewrite(&p, "lib/shop.cell", KEEPS, "");
@@ -85,11 +85,11 @@ fn what_is_not_translated_is_named_and_not_counted_as_proven() {
     // the others are proved, and the whole is not: exit 3, which is not a success
     let (out, code) = soma(&p, &["prove", "app.cell"], true);
     assert_eq!(code, 3, "{out}");
-    assert!(out.contains("3 obligation(s): 2 proved, 0 not proved, 1 unknown") && out.contains("NOT PROVEN as a whole: 1 obligation(s) unknown"), "{out}");
+    assert!(out.contains("12 obligation(s): 9 proved, 0 not proved, 3 unknown") && out.contains("NOT PROVEN as a whole: 3 obligation(s) unknown"), "{out}");
     let (json, _) = soma(&p, &["prove", "app.cell", "--json"], true);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["proven"], false, "{json}");
-    assert_eq!(v["counts"], serde_json::json!({ "obligations": 3, "proved": 2, "not_proved": 0, "unknown": 1, "rules_not_stated": 0, "no_obligation": 0 }), "{json}");
+    assert_eq!(v["counts"], serde_json::json!({ "obligations": 12, "proved": 9, "not_proved": 0, "unknown": 3, "rules_not_stated": 0, "no_obligation": 0 }), "{json}");
     assert!(v["obligations"].as_array().unwrap().iter().any(|o| o["signal"] == "Shop.capture" && o["verdict"] == "unknown" && o["why"].as_str().unwrap().contains("a loop")), "{json}");
 }
 
@@ -115,10 +115,35 @@ fn a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove() {
     // both rules are proved for the bot's move. NIM-05 is the one the solver did not carry over
     // the write by itself: it is proved with the frame facts, which are asserted and proved
     assert!(out.contains("✓ Table.bot_take keeps \"NIM-07\": proved") && out.contains("✓ Table.bot_take keeps \"NIM-05\": proved"), "{out}");
-    assert!(out.contains("with the frame facts Soma states after each write") && out.contains("none assumed"), "{out}");
     assert!(out.contains("· Table.choose — not translated: a division") && out.contains("it owes no proof"), "{out}");
-    assert!(out.contains("6 obligation(s): 6 proved, 0 not proved, 0 unknown; 1 signal(s) owe none"), "{out}");
+    assert!(out.contains("20 obligation(s): 20 proved, 0 not proved, 0 unknown; 1 signal(s) owe none"), "{out}");
     assert_eq!(code, 0, "{out}");
+    // the memory invariants of the skeleton are obligations too: a hand never holds more than 21
+    // because table and hands make 21 — proved with the rule of the law, which intervals cannot do
+    assert!(out.contains("✓ Table.take keeps \"invariant mine >= 0 && mine <= 21\": proved"), "{out}");
+    // asked for one rule, the statement is that rule alone; NIM-05 is then the one the solver does
+    // not carry over the write by itself: proved with the frame facts, asserted and proved
+    let (out, code) = soma(&p, &["prove", "app.cell", "NIM-05"], true);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("4 obligation(s): 4 proved") && out.contains("with the frame facts Soma states after each write") && out.contains("none assumed"), "{out}");
+    // the base of the induction: the rules hold of the memory before any call…
+    assert!(out.contains("✓ the memory before any call holds \"NIM-05\": proved"), "{out}");
+    // …and a default that starts the table at 20 matches breaks it there: 20 + 0 + 0 is not 21
+    let p = nim("starts_at_20");
+    rewrite(&p, "app.cell", "maps left(g) = heap.get(g) ?? 21", "maps left(g) = heap.get(g) ?? 20");
+    std::fs::remove_file(p.join("skeleton.lock")).unwrap();
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ the memory before any call holds \"NIM-07\": not proved — the rule does not hold where the program starts"), "{out}");
+    assert!(out.contains("✓ the memory before any call holds \"NIM-05\": proved"), "{out}");
+    // an invariant that does not hold is not proved: nothing says your hand stops at 20
+    let p = nim("hand_20");
+    rewrite(&p, "app.cell", "invariant mine >= 0 && mine <= 21", "invariant mine >= 0 && mine <= 20");
+    std::fs::remove_file(p.join("skeleton.lock")).unwrap();
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ Table.take keeps \"invariant mine >= 0 && mine <= 20\": not proved"), "{out}");
+    assert!(out.contains("✓ Table.take keeps \"invariant heap >= 0 && heap <= 21\": proved") && out.contains("✓ Table.bot_take keeps \"invariant mine >= 0 && mine <= 20\": proved"), "{out}");
     // the frame facts prove nothing that is false: a bot that removes one match more than it
     // takes keeps neither rule, and neither is proved
     let p = nim("one_more");
@@ -129,7 +154,10 @@ fn a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove() {
     // …and no signal that calls it is proved: a proof that leans on what is not proved is none
     assert!(out.contains("✗ Table.take keeps \"NIM-05\": not proved — it calls `Table.bot_take`, which is not proved to keep the rules"), "{out}");
     assert!(out.contains("✗ Table.quick keeps \"NIM-07\": not proved — it calls `Table.take`, which is not proved to keep the rules"), "{out}");
-    assert!(out.contains("6 obligation(s): 0 proved, 6 not proved, 0 unknown"), "{out}");
+    assert!(out.contains("20 obligation(s): 5 proved, 15 not proved, 0 unknown"), "{out}");
+    // past an obligation that failed, the solver goes on as if it held: `heap >= 0` after a
+    // failed NIM-05 would be a ✓ that leans on what was not proved
+    assert!(out.contains("✗ Table.bot_take keeps \"invariant heap >= 0 && heap <= 21\": not proved — not judged apart"), "{out}");
     // the cheat: the bot says it takes n and removes n + 1 — its body calls `max` and is not
     // translated any more. This printed "0 of 0 obligation(s) proved" and left with 0.
     let p = nim("t7");
@@ -137,15 +165,15 @@ fn a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove() {
     let (out, code) = soma(&p, &["prove", "app.cell"], true);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("? Table.bot_take keeps \"NIM-07\": unknown — not translated: a call of `max`, which this translation does not model"), "{out}");
-    assert!(out.contains("6 obligation(s): 0 proved, 0 not proved, 6 unknown") && out.contains("NOT PROVEN as a whole: 6 obligation(s) unknown"), "{out}");
-    assert!(!out.contains("0 obligation(s)"), "{out}");
+    assert!(out.contains("20 obligation(s): 5 proved, 0 not proved, 15 unknown") && out.contains("NOT PROVEN as a whole: 15 obligation(s) unknown"), "{out}");
+    assert!(!out.lines().any(|l| l.starts_with("0 obligation(s)")), "{out}");
     // a signal that writes nothing itself and calls one that does is not "without obligation"
     assert!(out.contains("? Table.quick keeps \"NIM-07\": unknown") && !out.contains("· Table.quick"), "{out}");
     let (json, code) = soma(&p, &["prove", "app.cell", "--json"], true);
     assert_eq!(code, 3, "{json}");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["proven"], false, "{json}");
-    assert_eq!(v["counts"]["unknown"], 6, "{json}");
+    assert_eq!(v["counts"]["unknown"], 15, "{json}");
     // every obligation carries one of the verdicts, and they are never mixed
     for o in v["obligations"].as_array().unwrap() { assert!(["proved", "not proved", "unknown"].contains(&o["verdict"].as_str().unwrap()), "{json}"); }
     // in a role the answer is the same, and so is the way out
@@ -175,8 +203,10 @@ fn the_frame_facts_hold_over_several_writes_on_different_keys() {
     // keep them
     let p = nim("two_keys");
     rewrite(&p, "lib/bot.cell", HEAD, "    on bot_take(g, n) {\n        heap.set(\"bank\", remaining(\"bank\"))\n        let rest = remaining(g) - n\n");
-    let (out, code) = soma(&p, &["prove", "app.cell", "--emit", "dfy"], true);
+    let (out, code) = soma(&p, &["prove", "app.cell"], true);
     assert!(out.contains("✓ Table.bot_take keeps \"NIM-05\": proved") && out.contains("✓ Table.bot_take keeps \"NIM-07\": proved"), "{out}");
+    assert_eq!(code, 0, "{out}");
+    let (out, code) = soma(&p, &["prove", "app.cell", "NIM-05", "--emit", "dfy"], true);
     assert_eq!(code, 0, "{out}");
     // one frame fact per write and per state that reads the slot written, each on its own key
     let m = std::fs::read_to_string(p.join("dfy/Program.dfy")).unwrap();
@@ -252,7 +282,7 @@ fn a_signal_that_calls_another_leans_on_what_the_other_is_proved_to_keep() {
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("? Table.take keeps \"NIM-05\": unknown — not translated: a `try` around a call of `bot_take`, which is itself not translated"), "{out}");
     assert!(out.contains("? Table.quick keeps \"NIM-05\": unknown — not translated: a call of `Table.take`, which is itself not translated"), "{out}");
-    assert!(out.contains("6 obligation(s): 0 proved, 0 not proved, 6 unknown"), "{out}");
+    assert!(out.contains("20 obligation(s): 5 proved, 0 not proved, 15 unknown"), "{out}");
 
     // a call of a signal that writes inside an expression is not read: its place among the reads matters
     let p = nim("inside");

@@ -477,6 +477,9 @@ fn writes(stmts: &[ast::Spanned<Statement>]) -> bool {
 
 pub struct Obligation { pub signal: String, pub rule: String, pub line: usize }
 
+/// The obligation that is of no signal: the rule holds where the program starts.
+pub const START: &str = "the memory before any call";
+
 /// A signal translated as a method: where it is in the model, and what its proof leans on.
 pub struct Method {
     pub signal: String,
@@ -507,10 +510,12 @@ pub struct Model {
     /// an obligation left unjudged.
     pub inert: BTreeSet<String>,
     pub methods: Vec<Method>,
+    /// (memory invariant, why it is not stated here): left to the check at each write
+    pub invariants_left_out: Vec<(String, String)>,
 }
 
 /// The Dafny model of the program and of what its law says always holds.
-pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool) -> Model {
+pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor], hints: &BTreeMap<String, String>, frame: bool, memory: bool) -> Model {
     let mut w = World { program, slots: BTreeMap::new(), machines: BTreeMap::new(), queries: BTreeSet::new(), records: BTreeMap::new(),
         touched: Default::default(), takes: BTreeMap::new(), field_ty: BTreeMap::new(), state_key: BTreeMap::new(), frame, writes: Default::default(),
         methods: BTreeMap::new(), quiet: BTreeMap::new(), tries: Default::default(), calls: Default::default(), any: Default::default() };
@@ -679,6 +684,71 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
             Err(e) => rules_left_out.push((m.rule.clone(), e)),
         }
     }
+    // The memory invariants of the cells: `invariant heap >= 0 && heap <= 21`
+    // holds of every value the slot stores. The interval engine of `soma
+    // verify` cannot prove one that leans on a rule of the law (a hand never
+    // holds more than 21 because table and hands make 21); here it is one
+    // more thing every signal keeps, stated beside the rules and proved with
+    // them. Read: an invariant over ONE slot, a Map of Ints, made of
+    // comparisons and sums; another is named and left to the runtime check.
+    let mut invariants_left_out: Vec<(String, String)> = Vec::new();
+    fn inv_expr(e: &Expr, slot: &str, at: &str) -> R<String> {
+        Ok(match e {
+            Expr::Ident(n) if n == slot => at.to_string(),
+            Expr::Ident(n) => return Err(format!("it reads `{}` too", n)),
+            Expr::Literal(Literal::Int(n)) => if *n < 0 { format!("({})", n) } else { n.to_string() },
+            Expr::Literal(Literal::Bool(b)) => b.to_string(),
+            Expr::Not(a) => format!("!({})", inv_expr(&a.node, slot, at)?),
+            Expr::CmpOp { left, op, right } => {
+                let o = match op { CmpOp::Lt => "<", CmpOp::Gt => ">", CmpOp::Le => "<=", CmpOp::Ge => ">=", CmpOp::Eq => "==", CmpOp::Ne => "!=" };
+                format!("({} {} {})", inv_expr(&left.node, slot, at)?, o, inv_expr(&right.node, slot, at)?)
+            }
+            Expr::BinaryOp { left, op, right } => {
+                let o = match op { ast::BinOp::Add => "+", ast::BinOp::Sub => "-", ast::BinOp::Mul => "*", ast::BinOp::And => "&&", ast::BinOp::Or => "||", _ => return Err("it divides".to_string()) };
+                format!("({} {} {})", inv_expr(&left.node, slot, at)?, o, inv_expr(&right.node, slot, at)?)
+            }
+            _ => return Err("it is more than comparisons and sums over the slot".to_string()),
+        })
+    }
+    // asked for one rule (`soma prove app.cell "ID"`), the statement is that rule alone
+    for c in cells.iter().filter(|_| memory) {
+        let mut n = 0;
+        for sec in &c.sections {
+            let Section::Memory(mem) = &sec.node else { continue };
+            for inv in &mem.invariants {
+                let label = format!("invariant {}", ast::render_expr(&inv.node));
+                let named: Vec<&String> = w.slots.get(&c.name).map(|m| m.keys().filter(|k| crate::checker::invariants::deep_idents(&inv.node).iter().any(|i| &i == k)).collect()).unwrap_or_default();
+                let made = (|| -> R<(String, String)> {
+                    let [slot] = named.as_slice() else { return Err("it does not read exactly one slot this translation holds".to_string()) };
+                    let sl = &w.slots[&c.name][*slot];
+                    if sl.value != "int" || !w.field_ty.get(&sl.field).is_some_and(|t| t.starts_with("map<")) { return Err(format!("`{}` is not a Map of Ints", slot)); }
+                    Ok((sl.field.clone(), inv_expr(&inv.node, slot, &format!("{}[k]", sl.field))?))
+                })();
+                match made {
+                    Ok((field, e)) => {
+                        n += 1;
+                        let name = format!("Inv_{}_{}", ident(&c.name), n);
+                        out.push_str(&format!("// {}.{} — holds of every value stored\nghost predicate {}({f}: {}) {{ forall k: {} :: k in {f} ==> {} }}\n", c.name, label, name, w.field_ty[&field], w.slots[&c.name][named[0]].key, e, f = field));
+                        invs.push((label, format!("{}({})", name, field)));
+                        w.takes.insert(name, vec![field]);
+                    }
+                    Err(e) => invariants_left_out.push((format!("{}: {}", c.name, label), e)),
+                }
+            }
+        }
+    }
+    // The base of the induction. "Every signal keeps the rule" proves the
+    // rule of every state the program reaches only if it holds where the
+    // program starts: a memory where nothing is stored yet and every machine
+    // is in its initial state. One lemma per rule and per invariant.
+    let mut starts: Vec<(String, usize)> = Vec::new();
+    for (rule, p) in &invs {
+        let name = p.split('(').next().unwrap_or("").to_string();
+        let empty: Vec<&str> = w.takes.get(&name).map(|f| f.iter().map(|_| "map[]").collect()).unwrap_or_default();
+        out.push_str(&format!("lemma Start_{}()\n", name));
+        starts.push((rule.clone(), out.lines().count() + 1));
+        out.push_str(&format!("  ensures {}({})  // {}: holds of the memory before any call\n{{}}\n", name, empty.join(", "), rule));
+    }
     out.push_str(&class);
     // What a frame promises, whatever the body says (`check` holds the body
     // to it): a signal whose frame writes, moves and emits nothing, and
@@ -787,7 +857,7 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         }
         if !grew { break; }
     }
-    let mut obligations = Vec::new();
+    let mut obligations: Vec<Obligation> = starts.into_iter().map(|(rule, line)| Obligation { signal: START.to_string(), rule, line }).collect();
     let mut methods = Vec::new();
     for s in &sigs {
         let who = format!("{}.{}", s.cell, s.decl.name);
@@ -812,7 +882,7 @@ pub fn model(program: &ast::Program, laws: &[law::Law], monitors: &[law::Monitor
         if decl_of(who).is_none() || inert.contains(who) { continue; }
         for (rule, _) in &invs { unknown.push((who.clone(), rule.clone(), why.clone())); }
     }
-    Model { text: out, obligations, left_out, rules_left_out, unknown, inert, methods }
+    Model { text: out, obligations, left_out, rules_left_out, unknown, inert, methods, invariants_left_out }
 }
 
 fn hints_of(root: &std::path::Path) -> BTreeMap<String, String> {
@@ -848,7 +918,7 @@ fn read_answer(m: &Model, raw: &str) -> (BTreeMap<(String, String), String>, usi
         if l.contains("postcondition could not be proved") {
             // the `ensures` it names: `Program.dfy(28,18): Related location: this is the postcondition that could not be proved`
             let named = lines[i + 1..].iter().take_while(|x| !x.contains(": Error")).find(|x| x.contains("Related location") && x.contains("postcondition")).and_then(|x| line_of(x));
-            if let Some(o) = named.and_then(|n| m.obligations.iter().find(|o| o.line == n)) { failed.entry((o.signal.clone(), o.rule.clone())).or_default(); continue; }
+            if let Some(o) = named.and_then(|n| m.obligations.iter().find(|o| o.line == n)) { failed.insert((o.signal.clone(), o.rule.clone()), String::new()); continue; }
             if let Some(x) = named.and_then(|n| m.methods.iter().find(|x| x.refusal == n)) { spoiled.entry(x.signal.clone()).or_insert_with(|| "it is not proved that its refusal writes nothing".to_string()); continue; }
         }
         match inside {
@@ -857,6 +927,15 @@ fn read_answer(m: &Model, raw: &str) -> (BTreeMap<(String, String), String>, usi
                 format!("inside its body, line {} of the model: {}", at.unwrap_or(0), what)
             }); }
             None => loose += 1,
+        }
+    }
+    // The solver judges the `ensures` of a method in order and, past one it did not prove, goes
+    // on as if it held: an obligation of the same signal stated after it was not judged apart.
+    for x in &m.methods {
+        let own: Vec<&Obligation> = m.obligations.iter().filter(|o| o.signal == x.signal).collect();
+        let Some(first) = own.iter().filter(|o| failed.contains_key(&(o.signal.clone(), o.rule.clone()))).min_by_key(|o| o.line) else { continue };
+        for o in own.iter().filter(|o| o.line > first.line) {
+            failed.entry((o.signal.clone(), o.rule.clone())).or_insert_with(|| format!("not judged apart: the solver goes on as if \"{}\", which it did not prove for this signal, held", first.rule));
         }
     }
     // the signals that fail by themselves, before those that lean on them
@@ -922,7 +1001,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             }
         }
     };
-    let mut m = model(&program, &loaded.laws, &monitors, &hints, false);
+    let mut m = model(&program, &loaded.laws, &monitors, &hints, false, rule.is_none());
     let (judged, raw) = judge(&m);
     let (mut failed, mut other_errors, direct) = read_answer(&m, &raw);
     // An obligation the solver did not carry over a write: asked again with
@@ -931,7 +1010,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
     // The second answer is kept only if it loses nothing and proves more.
     let mut framed = false;
     if judged && !failed.is_empty() {
-        let m2 = model(&program, &loaded.laws, &monitors, &hints, true);
+        let m2 = model(&program, &loaded.laws, &monitors, &hints, true, rule.is_none());
         let (_, raw2) = judge(&m2);
         let (failed2, others2, direct2) = read_answer(&m2, &raw2);
         if others2 == 0 && (failed2.len() < failed.len() || direct2 < direct) && failed2.keys().all(|k| failed.contains_key(k)) {
@@ -969,11 +1048,21 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             "proven": judged && not_proved == 0 && other_errors == 0 && m.unknown.is_empty() && m.rules_left_out.is_empty(),
             "not_translated": m.left_out.iter().map(|(w, why)| serde_json::json!({ "what": w, "why": why })).collect::<Vec<_>>(),
             "rules_not_stated": m.rules_left_out.iter().map(|(r, why)| serde_json::json!({ "rule": r, "why": why })).collect::<Vec<_>>(),
+            // memory invariants this proof does not state: checked at each write when the program runs, as before
+            "invariants_not_stated": m.invariants_left_out.iter().map(|(r, why)| serde_json::json!({ "invariant": r, "why": why })).collect::<Vec<_>>(),
             "other_errors": other_errors,
         })).unwrap());
     } else {
         for o in &m.obligations {
             let mark = match verdict(o) { "proved" => "✓", "not proved" => "✗", _ => "·" };
+            if o.signal == START {
+                println!("  {} {} holds \"{}\": {}", mark, o.signal, o.rule, match verdict(o) {
+                    "proved" => "proved — nothing stored, every machine in its initial state".to_string(),
+                    "not proved" => "not proved — the rule does not hold where the program starts (a default of a `maps`, an initial state), so that every signal keeps it proves it of no state".to_string(),
+                    _ => "not judged".to_string(),
+                });
+                continue;
+            }
             println!("  {} {} keeps \"{}\": {}", mark, o.signal, o.rule, match verdict(o) {
                 "proved" => "proved for every call, on every state where the rule holds".to_string(),
                 "not proved" => match failed.get(&key(o)).filter(|w| !w.is_empty()) {
@@ -988,6 +1077,7 @@ pub fn cmd_prove(path: &PathBuf, rule: Option<&str>, emit: Option<&PathBuf>, jso
             println!("  · {} — not translated: {}{}", w, why, if m.inert.contains(w) { " — its frame lets it change nothing: it owes no proof" } else { "" });
         }
         for (r, why) in &m.rules_left_out { println!("  · rule \"{}\" — not stated: {}", r, why); }
+        for (r, why) in &m.invariants_left_out { println!("  · {} — not stated here ({}): checked at each write when the program runs", r, why); }
         if other_errors > 0 { println!("  ! dafny reports {} other error(s) in the model (a hint that does not hold, or a limit of the translation): {}", other_errors, file.display()); }
         if !judged {
             println!("not judged: `dafny` is not installed — the obligations are written in {} (`brew install dafny`, or https://dafny.org)", file.display());

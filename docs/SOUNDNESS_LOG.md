@@ -47,3 +47,34 @@ instructive:
 - **Static types** first refused `for x in m.get(k)` and `opt == 3` on a
   `T?`: `()` is legal in both places. A `T?` is refused only where `()`
   itself would raise.
+
+## After 5.3.1 — `soma verify --rules` (RFC 0012, a prototype, not released)
+
+Found while the proof was extended, before any release of it. No program
+known was given a false answer by the first; the second and third were
+seen on the game of `site/try/nim/`.
+
+- **The base of the induction was missing.** "Every signal keeps the rule,
+  called on a state where it holds" proves the rule of the states the
+  program reaches only if it holds where the program starts. Nothing
+  proved that: a `maps left(g) = heap.get(g) ?? 20` under "table and hands
+  make 21" left every obligation as it was. One obligation per rule is
+  now stated of the memory before any call (nothing stored, every machine
+  in its initial state). Pinned by
+  `a_body_that_is_no_longer_translated_is_unknown_and_never_nothing_to_prove`
+  (the game that starts at 20).
+- **A ✓ after a ✗ of the same signal.** The solver judges the `ensures` of
+  a method in order and, past one it did not prove, goes on as if it held:
+  with a bot that removes one match more than it takes, "the table never
+  holds a negative number" failed and `heap >= 0`, stated after it, was
+  printed proved. An obligation stated after a failed one of the same
+  signal is now `not proved — not judged apart`. Same test.
+- **An error inside a body that is not the `ensures` of a rule** (a call
+  made where the rules are not proved to hold, a hint that does not hold,
+  a time limit) was counted apart and left the obligations of that signal
+  ✓. It now fails every obligation of the signal, and of those that call
+  it. Pinned by
+  `a_signal_that_calls_another_leans_on_what_the_other_is_proved_to_keep`.
+- **"0 of 0 obligation(s) proved", exit 0**, for a body the translation
+  did not read: now `unknown`, rule by rule, exit 3.
+
