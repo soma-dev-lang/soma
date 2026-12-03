@@ -28,6 +28,10 @@ jobs:
       - name: Published corpus and documentation examples
         env:
           SOMA: compiler/target/release/soma
+          # the page /try/ loads a compiler built with the wasi sdk
+          # (tools/build_wasm.sh), which this machine does not have: the
+          # pages are checked, the tree is not deployed from here
+          SOMA_SITE_WITHOUT_WASM: "1"
         run: python3 tools/build_site.py
       - name: Skeleton and flesh — every program split and compared, frames against observed effects
         run: |

@@ -1292,7 +1292,13 @@ def build_try(site):
     and soma.wasm, built by tools/build_wasm.sh). Its first example is in the
     page itself, so it reads as text without the script."""
     examples = json.load(open(os.path.join(SITE, "try", "examples.json"), encoding="utf-8"))
-    if not os.path.exists(os.path.join(SITE, "try", "soma.wasm")):
+    if os.path.exists(os.path.join(SITE, "try", "soma.wasm")):
+        pass
+    elif os.environ.get("SOMA_SITE_WITHOUT_WASM"):
+        # a machine that checks the pages and deploys nothing (the tests of
+        # each push): the compiler of the page is not built there
+        print("  note: site/try/soma.wasm is not built here — this tree is not to be deployed")
+    else:
         site.problems.append("try/: site/try/soma.wasm is missing — the page would load no compiler; run tools/build_wasm.sh")
     # one stamp for the page's files: each is asked for as `file?v=<stamp>`,
     # so it can be cached for good (site/_headers), and a new build never
