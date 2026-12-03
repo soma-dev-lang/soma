@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.0.0 — not released
+## 6.0.0 — 2026-12-03
 
 The law says a whole rule ([RFC 0014](docs/rfcs/0014-the-law-says-a-whole-rule.md)). A formal rule was a precondition or an invariance; a law could not say where an entity starts, what an action changes, or a fact made of other facts — so "who wins" stayed a sentence. Three words are added to a law; a program accepted by 5.3.1 is accepted and runs the same.
 
@@ -13,7 +13,9 @@ The law says a whole rule ([RFC 0014](docs/rfcs/0014-the-law-says-a-whole-rule.m
 - `soma check`: a `[task]` handler that realizes an action with an effect is refused; a signal whose action has an effect and that calls a signal of another action is warned (one signal per action).
 - The game of `/try/nim/` is under the new law: twelve cheats, none left to the tests alone.
 
-What this does not do: a wrong law is held as faithfully as a right one; `held` is not `proved`; the `maps` are read by people; a `List` slot is not held by the control of the keys written; `soma verify --rules` does not take the effects as hypotheses.
+What this does not do: a wrong law is held as faithfully as a right one; `held` is not `proved`; the `maps` are read by people; a `List` slot is not held by the control of the keys written; `soma verify --rules` does not take the effects as hypotheses; `return refusal(…)` after a write keeps the write and is judged like any way out that returns, with no test of its own yet; the project of `soma init --law` is still written in the law of 5.3.
+
+Validation: 1,334 Rust tests, 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; 3,600 interpreter/native comparisons, 0 divergence; 2,724 `.cell` files of the repository give the same verdict of `soma check` as with 5.3.1, but the game of `/try/nim/`, rewritten under the new law (5.3.1 does not read it); the three tools of skeleton and flesh pass, and the frame oracle no longer counts what a derived guard reads as a read of the caller (3 programs were counted missed).
 
 ## 5.3.1 — 2026-12-01
 

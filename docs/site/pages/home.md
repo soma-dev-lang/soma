@@ -102,7 +102,7 @@ The mason does not sign the plans. [Roles](/guide/roles): five of them, and what
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
-The current release is **Soma 5.3.1** ([release notes](/changelog/5.3.1)). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
+The current release is **Soma 6.0.0** ([release notes](/changelog/6.0.0)) — the law says a whole rule: where an entity starts, what an action changes; proved on the law, held on the code. Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
 
 <style>
 .feat{display:block;margin:1.8rem 0 .4rem;border:1px solid var(--accent);border-radius:12px;padding:1.2rem 1.3rem;background:var(--panel);color:var(--fg)}
@@ -370,6 +370,8 @@ What the toolchain does with that:
 | a state machine | model-checks it: reachability, deadlocks, liveness, temporal properties; and checks that the bodies take only the declared transitions | a proof, for every input |
 | an invariant on memory | proves it when every write is bounded; otherwise checks it before each write commits | a proof, or a check at run time — the output says which |
 | a rule with a formal reading | derives its guard from the rule and the correspondence: nobody writes it, so nobody can write a lenient one | a check before every call |
+| what an action changes (6.0) | `effect Action(…): left(g) == old(left(g)) - n` in the law: the control is derived and judged when the signal ends; a call that does not fit is refused and undone | a check after every call |
+| a rule that says what always holds, in a law that says where an entity starts and what each action changes (6.0) | `soma law --prove` proves it on the law alone, reading no code | proved on the law; on the code it is *held* by the derived controls — not proved, and a wrong law is held as faithfully as a right one |
 | a rule that says what always holds | derives a monitor; `soma refute` plays a trace of calls against it, `soma refute --search` looks for one | a refutation, or none found — which proves nothing, and says so |
 | a program | `soma fingerprint`: one hash for this law, this skeleton, this code, this binary | a claim anyone can replay |
 

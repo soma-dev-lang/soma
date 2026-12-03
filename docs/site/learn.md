@@ -662,6 +662,13 @@ this — the law and the program side by side:
 soma law app.cell --map
 ```
 
+Since 6.0 the law also says what an action CHANGES — `effect
+RefundOf(o, n): refunded(o) == old(refunded(o)) + n` — and where an entity
+starts (`initially o: …`). The control is derived like the guard, judged
+when the signal ends, and a call that does not fit is refused and undone;
+`soma law app.cell --prove` then proves, on the law alone, the rules that
+say what always holds. A game to cheat at shows it: [/try/nim/](/try/nim/).
+
 A rule that cannot be said in that small language — a batch, a deadline,
 "approved by someone else" — stays a sentence, served by a refusal you tag
 `under "ID"` and by its tests. `soma docs law` has both forms, and `soma

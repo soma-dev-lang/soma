@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 5.3.1 (twelve defects of the tools met on a second field project; no change of language) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 6.0.0 (the law says a whole rule: `initially`, `effect` with `old()`, `define`; `soma law --prove` proves an `always` on the law alone, held on the code by derived controls) — 5.3.1: (twelve defects of the tools met on a second field project) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -100,7 +100,7 @@ REQUIRES: a `.law` file of terms and rules that names no code, written and
 locked by a person. You align the code on it (`realizes Term` on a signal,
 `under "ID"` on the `require` or the test that serves a rule) and never
 edit it. `soma next` hands out the work (`soma law app.cell --todo`: the whole list);
-`soma docs law` (https://soma-lang.dev/llms-law.txt) has the clauses. A rule with a formal reading (`requires Payment(h, n): not frozen(h)`) is served by a guard DERIVED from it — `maps` and `realizes Action(args)` in the skeleton; you do not write that refusal.
+`soma docs law` (https://soma-lang.dev/llms-law.txt) has the clauses. Since 6.0 a law also says where an entity starts (`initially o: captured(o) == 0`), what an action changes (`effect Capture(o, n): captured(o) == old(captured(o)) + n` — judged when the signal ends; a call that does not fit is refused and undone) and a fact made of others (`define over(g: Game): Bool = …`); give each action its own signal. `soma law app.cell --prove` then proves each `always` on the law alone — on the code the word is `held`, not proved. A rule with a formal reading (`requires Payment(h, n): not frozen(h)`) is served by a guard DERIVED from it — `maps` and `realizes Action(args)` in the skeleton; you do not write that refusal.
 
 ## Cell anatomy
 
@@ -936,6 +936,7 @@ installs a hook that runs `soma check` after every edit of a `.cell`, a
 | `soma check` | names, types, contracts; every body inside its frame; every signal that realizes a term serves or is exempt from each rule about it | that a body does what its signal's comment says |
 | `soma verify` | each state machine (reachability, deadlocks, liveness), handlers take only declared edges, bounded invariants, termination | anything the skeleton does not state; rules between cells that `soma.toml` does not state |
 | `soma law` | where each rule is served, by what (`proved` by a guarded edge, `checked` by a refusal — derived from the rule when it has a formal reading — `handled` by a marked branch), and its tests | for a rule that is only a sentence: that a refusal tagged `under "R"` refuses what R says — there the tag is a claim, and its tests are what back it |
+| `soma law --prove` (6.0, needs Dafny) | that a rule `always x: …` FOLLOWS from the law — from `initially`, and from the `requires` and `effect`s of each action — reading no code; on the code the rule is then `held` by the derived guards and effects, at each call | that the law says what is meant; that each `maps` reads the right thing; anything about an action that has no `effect` (`not stated`); `held` is a control that runs, not a proof of the code (`soma verify --rules` is that one) |
 | `soma test` | the scenarios somebody thought of | the ones nobody thought of |
 | `soma refute`, `soma refute --search` | that a trace of accepted calls breaks a rule that says what always holds (`refuted`), or does not (`holds`) — judged by a monitor derived from the law, on a program named by its fingerprint | that a rule holds: a trace that does not refute proves nothing, and `attack` searches small traces only |
 
@@ -2662,6 +2663,21 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
+
+Soma 6.0.0: the law says a whole rule (RFC 0014). Three words in a `.law`
+file: `initially x: C` (what holds of an entity nothing has touched —
+`soma check` holds the `maps` to it), `effect Action(p): C` with
+`old(state(p))` (what the action changes — the control is derived like a
+guard, judged when the signal ends; a call that does not fit is refused and
+undone) and `define name(x: Entity): Bool | Int = …`. From the first
+`effect`, a signal is held to the keys it writes: it leaves alone the states
+of the entities its action does not name, and a `silent` signal every state
+of the law. One signal per action (`soma check` warns otherwise).
+`soma law app.cell --prove` proves each `always` on the law alone — `proved
+on the law`, `not proved`, `not stated` — and says `held` of the code, never
+`proven`. `soma verify --rules`: `unknown` per rule (exit 3), calls between
+signals, memory invariants, the base, `never enabled`. A program accepted
+by 5.3.1 is accepted and runs the same.
 
 Soma 5.3.1: twelve defects of the tools, met on a second field project (a
 trading automaton: 134 rules, about 200 signals, 404 kept traces). No change

@@ -20,13 +20,26 @@ A law states, in this order:
 4. **Rules** — each with an id, a sentence, its `source` and its `owner`, and
    `about` the actions or terms it concerns. Then, whenever it can be said:
    - what an action requires: `requires RefundOf(o, n): not closed(o)`;
+   - what an action CHANGES (6.0), one `effect` per action, saying also what
+     it leaves alone:
+     `effect RefundOf(o, n): refunded(o) == old(refunded(o)) + n`
+     `    and captured(o) == old(captured(o))`
+     (a line that starts with `and` continues the one above);
    - what always holds: `always o: refunded(o) <= captured(o)`.
    The condition language is closed: `not`, `and`, `or`, parentheses, a
    state of a parameter, a comparison between Int values. From a formal
    rule the refusal (or the monitor) is DERIVED: nobody writes it in the
    code, so nobody can forget or weaken it.
-5. **A rule that cannot be said formally stays a sentence** (a consequence —
-   "when this happens, that follows" —, a batch, a deadline). It is then
+   Outside any rule (6.0): where an entity starts —
+   `initially o: captured(o) == 0 and refunded(o) == 0` — and a fact made
+   of other facts — `define settled(o: Order): Bool = closed(o) and …`.
+   With `initially` and an `effect` for every action, `soma law app.cell
+   --prove` proves each `always` on the law alone; it answers `not stated`
+   and names the action that says nothing of a state the rule reads.
+   A consequence that changes a state ("the last match wins") is an
+   `effect`: `effect Move(g, n): won(g) == (left(g) == 0)`.
+5. **A rule that cannot be said formally stays a sentence** (a batch, a
+   deadline, "approved by someone else"). It is then
    served in the bodies, and is as good as its tests.
 
 Keep a term narrow: a term `about` which many rules speak makes every

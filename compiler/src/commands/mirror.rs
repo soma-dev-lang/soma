@@ -27,6 +27,8 @@ pub struct Mirror {
     pub gaps: Vec<Gap>,
     /// what the law could name (for its owner)
     pub law_hints: Vec<String>,
+    /// RFC 0014: what a law that says what always holds does not say yet (for its owner; no work of `soma next`)
+    pub law_unsaid: Vec<String>,
     pub skeletons: usize,
 }
 
@@ -156,6 +158,7 @@ pub fn mirror(path: &PathBuf) -> Mirror {
     let loaded = crate::checker::law::load(manifest.as_ref(), &root);
     let mut law_line = None;
     let mut law_hints = Vec::new();
+    let mut law_unsaid: Vec<String> = Vec::new();
     if !loaded.laws.is_empty() {
         let report = crate::checker::law::analyse(&program, &loaded.laws, &crate::checker::law::tests_beside(&root));
         let formal: Vec<&crate::checker::law::RuleStatus> = report.rules.iter().filter(|r| r.rule.requires.is_some() || r.rule.always.is_some()).collect();
@@ -164,6 +167,22 @@ pub fn mirror(path: &PathBuf) -> Mirror {
         law_line = Some(format!("{} rule{}, {} with a formal reading; {} of those {} have a test; {} `exempt`",
             report.rules.len(), if report.rules.len() == 1 { "" } else { "s" }, formal.len(), tested, formal.len(), exempt));
         law_hints = report.hints.clone();
+        // RFC 0014: what a law that says what always holds does not say yet — where an entity
+        // starts, what an action changes. Without them `soma law --prove` answers `not stated`.
+        let always = loaded.laws.iter().flat_map(|l| l.rules.iter()).filter(|r| r.always.is_some()).count();
+        if always > 0 {
+            if loaded.laws.iter().all(|l| l.initially.is_empty()) {
+                law_unsaid.push(format!(
+                    "{} rule{} what always holds and the law does not say where an entity starts: `initially x: …` — `soma check` then holds the `maps` to it, and `soma law --prove` has a base  (`soma docs law`)",
+                    always, if always == 1 { " says" } else { "s say" }));
+            }
+            let said: std::collections::BTreeSet<&String> = loaded.laws.iter().flat_map(|l| l.rules.iter()).flat_map(|r| r.effects.iter()).map(|f| &f.action).collect();
+            for a in loaded.laws.iter().flat_map(|l| l.actions.iter()).filter(|a| !said.contains(&a.name)) {
+                law_unsaid.push(format!(
+                    "the action `{}` has no `effect`: the law does not say what it changes, so nothing is judged when a signal that realizes it ends, and a rule that always holds cannot be proved over it — `effect {}({}): state(x) == old(state(x)) + …` under a rule",
+                    a.name, a.name, a.params.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", ")));
+            }
+        }
     }
 
     let mut lines: Vec<(&'static str, String)> = vec![
@@ -174,7 +193,7 @@ pub fn mirror(path: &PathBuf) -> Mirror {
         ("comments", format!("{} of {} signals have none", uncommented, signals)),
     ];
     if let Some(l) = law_line { lines.push(("law", l)); }
-    Mirror { lines, gaps, law_hints, skeletons: skeletons.len() }
+    Mirror { lines, gaps, law_hints, law_unsaid, skeletons: skeletons.len() }
 }
 
 /// One line for `soma check`, or nothing: the program has skeletons and they leave things unsaid.
@@ -215,6 +234,7 @@ pub fn cmd_mirror(path: &Path, json: bool, law: Option<&str>) {
             "uses": m.lines.iter().map(|(k, v)| serde_json::json!({ "what": k, "found": v })).collect::<Vec<_>>(),
             "not_stated": m.gaps.iter().map(|g| serde_json::json!({ "kind": g.kind, "target": g.target, "message": g.message })).collect::<Vec<_>>(),
             "law_hints": m.law_hints,
+            "law_unsaid": m.law_unsaid,
         })).unwrap_or_default());
         return;
     }
@@ -235,6 +255,11 @@ pub fn cmd_mirror(path: &Path, json: bool, law: Option<&str>) {
             if of.len() > 3 { println!("    … and {} more of the same kind: {}", of.len() - 3, of.iter().skip(3).take(8).map(|g| g.target.clone()).collect::<Vec<_>>().join(", ") + if of.len() > 11 { ", …" } else { "" }); }
         }
         println!("\nThe page to read before writing a skeleton: `soma docs skeleton --brief`.");
+    }
+    if !m.law_unsaid.is_empty() {
+        println!("\nFor the owner of the law — what it does not say yet, and `soma law --prove` will answer `not stated` for:");
+        for h in m.law_unsaid.iter().take(8) { println!("  - {}", h); }
+        if m.law_unsaid.len() > 8 { println!("    … and {} more", m.law_unsaid.len() - 8); }
     }
     if !m.law_hints.is_empty() {
         println!("\nFor the owner of the law ({}) — a state of the law that only `silent` signals change is changed by acts the law does not name. If one is a business act (creating, publishing, declaring), the law names it as an `action` and the signal `realizes` it:\n", m.law_hints.len());

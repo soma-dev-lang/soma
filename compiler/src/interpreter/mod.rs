@@ -1813,6 +1813,8 @@ impl Interpreter {
                 Ok(Value::Int(total))
             }
             GuardOperand::State { name, cell, param, expr, arg } => {
+                // what a guard or an effect of the law reads is the law's doing, not the handler's
+                let _quiet = effect_trace::quiet();
                 // RFC 0014: `old(state(arg))` — what was read when the signal was entered
                 if name.starts_with(crate::checker::law::OLD) {
                     if let Some(v) = env.get(&old_key(name, arg)) { return Ok(v.clone()); }
@@ -1841,6 +1843,7 @@ impl Interpreter {
     /// Held: writes of a key in a Map slot and moves of a machine. A List
     /// slot has no key: what a state reads of one is not held here.
     fn law_other_entities(&mut self, from: usize, exempt: &[(String, String)], signal: &str) -> Vec<String> {
+        let _quiet = effect_trace::quiet();
         let Some(journal) = self.journal.as_ref() else { return Vec::new() };
         let gen = self.journal_gen;
         let judged: Vec<(usize, usize)> = self.law_judged.iter().filter(|(g, _, _)| *g == gen).map(|(_, a, b)| (*a, *b)).collect();

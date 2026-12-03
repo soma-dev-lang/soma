@@ -3,6 +3,21 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 6.0.0: the law says a whole rule (RFC 0014). Three words in a `.law`
+file: `initially x: C` (what holds of an entity nothing has touched —
+`soma check` holds the `maps` to it), `effect Action(p): C` with
+`old(state(p))` (what the action changes — the control is derived like a
+guard, judged when the signal ends; a call that does not fit is refused and
+undone) and `define name(x: Entity): Bool | Int = …`. From the first
+`effect`, a signal is held to the keys it writes: it leaves alone the states
+of the entities its action does not name, and a `silent` signal every state
+of the law. One signal per action (`soma check` warns otherwise).
+`soma law app.cell --prove` proves each `always` on the law alone — `proved
+on the law`, `not proved`, `not stated` — and says `held` of the code, never
+`proven`. `soma verify --rules`: `unknown` per rule (exit 3), calls between
+signals, memory invariants, the base, `never enabled`. A program accepted
+by 5.3.1 is accepted and runs the same.
+
 Soma 5.3.1: twelve defects of the tools, met on a second field project (a
 trading automaton: 134 rules, about 200 signals, 404 kept traces). No change
 of language. `soma fill` writes only in the flesh the program reads (a copy

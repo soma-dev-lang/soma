@@ -53,7 +53,7 @@ instead. `soma verify --strict` refuses the program for those.
 How it got there: with soma 3.2.3 the skeleton ended in `VERIFY FAILED` — 95 rules "not explored
 — more than 12 machines"; 3.2.4 searches each rule over its cone of influence first and proved
 the skeleton, leaving 151 rules through a link as open obligations and the bodies out of reach
-of the verifier; 3.2.10 closed both.
+of the verifier; 3.3.0 closed both.
 
 `test_colreg.cell` checks the rules of the road borrowed from the sea (COLREG): give-way and stand-on,
 the more manoeuvrable gives way, overtaking, a franc manoeuvre, the stand-on keeps its course, relief.
