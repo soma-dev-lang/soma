@@ -3,6 +3,17 @@
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 6.1.0: a proof someone else checks. `soma verify app.cell --lean`
+writes what `soma verify` says of the program's state machines as one
+Lean 4 file — the order in which transitions are tried, reachability, the
+single-machine temporal clauses, the guards over Int, Bool, String and
+maps, and safety for the stored status of each instance across interleaved
+calls and rolled-back `try` blocks — and Lean's kernel checks it.
+`--lean=Proof.lean` keeps the file: `lean Proof.lean` replays it with no
+Soma. Needs Lean 4 (`SOMA_LEAN` names it). The translation is trusted;
+handlers, data invariants and the rules of a law are outside the proof.
+No change of language: ordinary `soma verify` is unchanged.
+
 Soma 6.0.0: the law says a whole rule (RFC 0014). Three words in a `.law`
 file: `initially x: C` (what holds of an entity nothing has touched —
 `soma check` holds the `maps` to it), `effect Action(p): C` with

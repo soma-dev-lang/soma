@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 6.0.0 (the law says a whole rule: `initially`, `effect` with `old()`, `define`; `soma law --prove` proves an `always` on the law alone, held on the code by derived controls) — 5.3.1: (twelve defects of the tools met on a second field project) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 6.1.0 (`soma verify app.cell --lean=Proof.lean`: the proof of the state machines as a Lean 4 file, checked by Lean's kernel and replayed without Soma) — 6.0: (the law says a whole rule: `initially`, `effect` with `old()`, `define`; `soma law --prove` proves an `always` on the law alone, held on the code by derived controls) — 5.3.1: (twelve defects of the tools met on a second field project) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -50,7 +50,7 @@ experimental: a rule between two cells' machines is proven only when soma.toml s
 ```
 soma check  app.cell     # static gates FIRST: contracts, undefined
                          # interpolation vars, unknown/ambiguous calls
-soma verify app.cell     # prove state machines + memory invariants
+soma verify app.cell     # prove state machines + memory invariants (`--lean=Proof.lean`: the machines' proof as a Lean 4 file, checked by Lean 4 and replayed with `lean Proof.lean`)
 soma test   app.cell     # run `cell test` assertions (assert/assert_fails)
 soma run    app.cell sig arg1 arg2
 soma serve  app.cell -p 8080
@@ -2664,6 +2664,17 @@ it says "error kind X", raise it with `require … else X "…"` or `fail`.
 > Newest first. The language itself: https://soma-lang.dev/llms.txt (`soma docs agent`).
 > Every fix and its compatibility note: https://soma-lang.dev/CHANGELOG.md.
 
+Soma 6.1.0: a proof someone else checks. `soma verify app.cell --lean`
+writes what `soma verify` says of the program's state machines as one
+Lean 4 file — the order in which transitions are tried, reachability, the
+single-machine temporal clauses, the guards over Int, Bool, String and
+maps, and safety for the stored status of each instance across interleaved
+calls and rolled-back `try` blocks — and Lean's kernel checks it.
+`--lean=Proof.lean` keeps the file: `lean Proof.lean` replays it with no
+Soma. Needs Lean 4 (`SOMA_LEAN` names it). The translation is trusted;
+handlers, data invariants and the rules of a law are outside the proof.
+No change of language: ordinary `soma verify` is unchanged.
+
 Soma 6.0.0: the law says a whole rule (RFC 0014). Three words in a `.law`
 file: `initially x: C` (what holds of an entity nothing has touched —
 `soma check` holds the `maps` to it), `effect Action(p): C` with
@@ -3445,6 +3456,35 @@ On the **handlers**:
 A failed property prints a counter-example path. A property that names a
 state no machine declares is an error. `soma verify` refuses a program that
 fails `soma check`.
+
+### Optional Lean 4 replay
+
+`soma verify app.cell --lean` asks Lean to check the interpreter's ordered
+transition candidates against the declarations and each top-level state
+graph. Lean also checks reachability and the single-machine
+`always`, `never`, `eventually`, `after` and `before` clauses. Use
+`--lean=Graph.lean` to save a standalone proof in a new file after it
+passes. Replay it with `lean Graph.lean`. A missing Lean executable,
+no top-level machine or a rejected proof fails the command.
+
+The model starts with empty status storage. Calls for different IDs may
+alternate. Lean proves that rollback restores previous statuses, including
+absence, even for nested `try` blocks within a transaction. Safety follows
+for each ID's committed history. Progress assumes successful moves
+continue until a state with no outgoing candidates.
+
+Guards use the move's ID, source and destination and supplied Int, Bool,
+String, Unit and map values. For `before` with `assuming`, Lean checks an
+integer witness and proves that each excluded guard contradicts the
+premise on that move. For example, Treasury's `amount > 500` applies
+when the direct authorization guard is selected. Settlement needs no
+`amount`. Unsupported guards remain possible and appear in the report.
+
+The proof assumes sequential execution, reliable storage and supplied
+handler values and transaction outcomes. It leaves source translation,
+Rust execution, floating-point inputs, handler behavior, deadlock
+classification, cross-machine rules, business laws and data invariants
+outside its scope.
 
 ## 1b. CHECKED statically — by `soma check`, on every load of the program
 

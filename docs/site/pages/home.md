@@ -102,7 +102,7 @@ The mason does not sign the plans. [Roles](/guide/roles): five of them, and what
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
-The current release is **Soma 6.0.0** ([release notes](/changelog/6.0.0)) — the law says a whole rule: where an entity starts, what an action changes; proved on the law, held on the code. Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
+The current release is **Soma 6.1.0** ([release notes](/changelog/6.1.0)) — a proof someone else checks: `soma verify --lean` writes the state machines' proof as a Lean 4 file, [replayed without Soma](/lean). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
 
 <style>
 .feat{display:block;margin:1.8rem 0 .4rem;border:1px solid var(--accent);border-radius:12px;padding:1.2rem 1.3rem;background:var(--panel);color:var(--fg)}
@@ -338,10 +338,26 @@ Nobody reads 70,000 lines an agent wrote. With Soma you do not have to. You read
 
 The agent works below that line and cannot move it. It writes one operation at a time and nothing else; changing the structure is a separate step, and it prints what changed. [The method](/guide/method) is the whole way of working.
 
+## A proof you can check without Soma
+
+A ✓ from `soma verify` is the word of the tool that printed it. `soma verify --lean` writes the same claims as one Lean 4 file, and Lean's kernel checks them: the order in which transitions are tried, reachability, the temporal clauses, the guards, and safety for each instance across interleaved calls and rolled-back `try` blocks.
+
+```text
+$ soma verify treasury/app.cell --lean=Treasury.lean
+  ✓ requires('paid' only after one of [signed_off]), assuming amount > 500
+Lean checked dispatch and reachability for 1 machine(s) and 1 temporal clause(s)
+  Guards modeled: 1. External guards: 0
+  Replay: lean Treasury.lean
+VERIFY OK
+```
+
+The file stands alone: an auditor replays it with `lean Treasury.lean`, with no Soma installed, and can append theorems of their own. Edited by hand to raise the guard's threshold, it is refused. Replayed on the 425 programs of the repository that have a state machine, Lean rejected nothing Soma's verifier had accepted. It needs Lean 4 on the machine, and it proves the machines, not the handlers: [what it proves, what it costs, what it leaves out](/lean).
+
 ## Where to start
 
 <div class="grid">
 <div class="card"><h3><a href="/field-report">A field report, by the agent</a></h3><p>Rewriting a billing system under a law of 419 rules: what Soma did, what it did not say, the agent's mistakes.</p></div>
+<div class="card"><h3><a href="/lean">Do not take Soma's word for it</a></h3><p><code>soma verify --lean</code> writes a proof of the state machines that Lean 4 checks and anyone replays without Soma: 425 programs, no disagreement.</p></div>
 <div class="card"><h3><a href="/orbite">Orbite: a case study</a></h3><p>Space traffic coordination: a 1,923-line protocol proven whole, and 69,000 lines written by 20 agents around it.</p></div>
 <div class="card"><h3><a href="/learn/">Learn Soma in seven lessons</a></h3><p>Each lesson is a program, the commands run on it, and what they printed.</p></div>
 <div class="card"><h3><a href="/guide/method">The method</a></h3><p>Law, skeleton, flesh: the order of work with a coding agent, and what each step establishes.</p></div>
@@ -373,6 +389,7 @@ What the toolchain does with that:
 | what an action changes (6.0) | `effect Action(…): left(g) == old(left(g)) - n` in the law: the control is derived and judged when the signal ends; a call that does not fit is refused and undone | a check after every call |
 | a rule that says what always holds, in a law that says where an entity starts and what each action changes (6.0) | `soma law --prove` proves it on the law alone, reading no code | proved on the law; on the code it is *held* by the derived controls — not proved, and a wrong law is held as faithfully as a right one |
 | a rule that says what always holds | derives a monitor; `soma refute` plays a trace of calls against it, `soma refute --search` looks for one | a refutation, or none found — which proves nothing, and says so |
+| a state machine, again (6.1) | `soma verify --lean` writes its proof as a Lean 4 file: dispatch, reachability, temporal clauses, guards, rollback | a proof Lean's kernel checks, replayed without Soma; the translation to Lean is trusted |
 | a program | `soma fingerprint`: one hash for this law, this skeleton, this code, this binary | a claim anyone can replay |
 
 Soma does not claim a program is correct. It says what is proven, what is checked, and what is only exposed to refutation — and keeps the three apart. The reasoning: [the manifesto](/guide/manifesto), [guarantees](/guide/guarantees), [the method](/guide/method); the earlier question of distribution: [Scale as a type](/paper).
@@ -390,6 +407,7 @@ The full table: [guarantees](/guide/guarantees). The limits of the implementatio
 ```
 soma check app.cell      # static checks; every error names its fix (--json for agents)
 soma verify app.cell     # proves state machines, invariants, termination, cost bounds
+soma verify app.cell --lean=Proof.lean   # the machines' proof, checked by Lean 4
 soma test app.cell       # runs `cell test` assertions
 soma run app.cell handler arg1 arg2
 soma serve app.cell -p 8080
