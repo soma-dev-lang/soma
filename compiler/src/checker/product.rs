@@ -1971,6 +1971,18 @@ fn intervals(e: &Expr, out: &mut HashMap<String, (i64, i64)>) -> bool {
     }
 }
 
+/// Propose a concrete integer valuation for Lean to check. The ordinary
+/// interval analysis also admits fractional values between two integers.
+pub(crate) fn integer_witness(e: &Expr) -> Option<HashMap<String, i64>> {
+    let mut bounds = HashMap::new();
+    if !intervals(e, &mut bounds) { return None; }
+    bounds.into_iter().map(|(name, (lo, hi))| {
+        let min = lo.div_euclid(2) + lo.rem_euclid(2);
+        let max = hi.div_euclid(2);
+        (min <= max).then(|| (name, 0i64.clamp(min, max)))
+    }).collect()
+}
+
 /// Can `guard` hold when `assumption` does? `false` only when both are
 /// conjunctions of `variable <op> integer` and some variable has no value
 /// left — anything else may hold.

@@ -321,7 +321,8 @@ fn check(ctx: &Ctx, line: &[String], rest: &[String]) -> Out {
 fn verify(ctx: &Ctx, line: &[String], rest: &[String]) -> Out {
     let long = flag(rest, "--full");
     let mut args = strip(line, &["--full", "--summary"], &["--cell"]);
-    if !long && !flag(rest, "--json") { args.push("--summary".to_string()); }
+    let lean = rest.iter().any(|arg| arg == "--lean" || arg.starts_with("--lean="));
+    if !long && !lean && !flag(rest, "--json") { args.push("--summary".to_string()); }
     let (stdout, stderr, code) = inner(&args, false);
     if flag(rest, "--json") {
         let mut out = Out::new("verify", if code == 0 { "verified".to_string() } else { "not verified".to_string() });

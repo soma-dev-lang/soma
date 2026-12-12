@@ -166,6 +166,10 @@ enum Commands {
     Verify {
         /// Path to the .cell source file(s)
         files: Vec<PathBuf>,
+        /// Check top-level dispatch, guards, status rollback, reachability and single-machine temporal clauses in Lean 4. Use --lean=OUT.lean to keep the checked proof (new file).
+        #[arg(long, require_equals = true, num_args = 0..=1, value_name = "OUT.lean",
+            conflicts_with_all = ["summary", "properties", "law", "attest", "check_attestation"])]
+        lean: Option<Option<PathBuf>>,
         /// Output as JSON (for agents)
         #[arg(long)]
         json: bool,
@@ -883,7 +887,11 @@ fn main_inner() {
         Commands::Review { file, rule, verdict, because, piece, signal, quote, case, json } => commands::review::cmd_review(&file, rule.as_deref(), verdict.as_deref(), because.as_deref(), piece, signal.as_deref(), quote.as_deref(), case.as_deref(), json),
         Commands::Module { file, name, json } => commands::modules::cmd_module(&file, &name, json),
         Commands::Props => commands::props::cmd_props(&registry),
-        Commands::Verify { files, json, strict, summary, properties, attest, check_attestation, law } => {
+        Commands::Verify { files, json, strict, summary, properties, attest, check_attestation, law, lean } => {
+            if lean.is_some() && (files.len() != 1 || files[0].is_dir()) {
+                eprintln!("error: --lean takes one program file, e.g. soma verify app.cell --lean");
+                std::process::exit(2);
+            }
             if let (Some(l), false) = (&law, json) { verify_perimeter(&files, strict, l); }
             if properties && !json { verify_properties(&files, strict); }
             if summary && !json { verify_summary(&files, strict); }
@@ -902,7 +910,7 @@ fn main_inner() {
             if files.len() == 1 && files[0].is_dir() {
                 run_over_dir("verify", &files[0], json, if strict { &["--strict"] } else { &[] });
             }
-            cmd_verify(&files, json, strict)
+            cmd_verify(&files, json, strict, lean)
         }
         Commands::Deploy { file, target, region } => commands::deploy::cmd_deploy(&file, &target, region.as_deref()),
         Commands::Describe { file, builtins, faces, json } => {
@@ -1053,9 +1061,10 @@ fn verify_summary(files: &[PathBuf], strict: bool) -> ! {
     std::process::exit(out.status.code().unwrap_or(1));
 }
 
-fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
+fn cmd_verify(files: &[PathBuf], json: bool, strict: bool, lean: Option<Option<PathBuf>>) {
     use checker::temporal::*;
-    commands::VERIFY_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut certificate = lean.as_ref().map(|_| commands::lean::Certificate::default());
+    let _ = commands::VERIFY_MODE.set(commands::VerifyMode { lean: lean.is_some() });
 
     let mut all_results = Vec::new();
     // a skeleton's unfilled signals, per file: open obligations
@@ -1075,9 +1084,10 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
     let mut total_cells: usize = 0;
 
     // Try to read soma.toml for user-defined properties
-    let manifest = files.first()
+    let manifest_path = files.first()
         .map(|f| project::manifest(f))
-        .filter(|p| p.exists())
+        .filter(|p| p.exists());
+    let manifest = manifest_path.as_ref()
         .and_then(|p| std::fs::read_to_string(&p).ok())
         .and_then(|content| toml::from_str::<pkg::manifest::Manifest>(&content).ok());
 
@@ -1130,6 +1140,7 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                 if json {
                     let mut doc = commands::verify_json(false, "VERIFY FAILED — soma check failed");
                     doc["check_errors"] = serde_json::json!(errors);
+                    if let Some(cert) = &certificate { doc["lean"] = cert.report(true, None, None); }
                     println!("{}", doc);
                 } else {
                     println!("VERIFY FAILED — soma check failed (fix the errors above, then verify)");
@@ -1287,6 +1298,7 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                         }
                     }
 
+                    let mut conditional = Vec::new();
                     let mut results: Vec<PropertyResult> = props.iter()
                         .map(|p| check_property(&graph, p))
                         .collect();
@@ -1305,6 +1317,11 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                                     let mut reqs: Vec<Vec<String>> = Vec::new();
                                     if !b.requires.is_empty() { reqs.push(b.requires.clone()); }
                                     reqs.extend(b.requires_all.iter().map(|s| vec![s.clone()]));
+                                    if certificate.is_some() && !reqs.is_empty() {
+                                        conditional.push(commands::lean::Conditional {
+                                            target, text, assumption, requirements: reqs.clone()
+                                        });
+                                    }
                                     for req in reqs {
                                         let mut r = check_property(&g2, &Property::Requires(target.clone(), req));
                                         r.property = format!("{}, assuming {}", r.property, text);
@@ -1318,6 +1335,9 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
                         }
                     }
 
+                    if let Some(cert) = &mut certificate {
+                        cert.add(&cell.node, sm, &graph, &props, conditional);
+                    }
                     let machine_cells = program.cells.iter().filter(|c| c.node.sections.iter().any(|s| matches!(s.node, ast::Section::State(_)))).count();
                     let label = if machine_cells > 1 { format!("{}.{}", cell.node.name, sm.name) } else { sm.name.clone() };
                     // a property none of whose states is of this machine is not
@@ -1414,7 +1434,7 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
         }
         std::process::exit(1);
     }
-    if all_results.is_empty() {
+    if all_results.is_empty() && certificate.is_none() {
         // Nothing to prove is not a proof: say so, but still end with the
         // one verdict line every caller greps for. Properties in soma.toml
         // about a machine that does not exist are an error.
@@ -1523,11 +1543,24 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
         all_results.iter().map(|r| r.checks.iter().filter(|c| matches!(c, checker::verify::VerifyCheck::Warning(_))).count()).sum::<usize>()
             + horde_lines.iter().filter(|(ok, _)| !ok).count()
     } else { 0 };
-    let has_failures = all_results.iter().any(|r| r.has_failures())
+    let soma_failed = all_results.iter().any(|r| r.has_failures())
         || all_temporal.iter().any(|(_, rs)| rs.iter().any(|r| !r.passed))
         || !unknown_states.is_empty()
         || check_failed
         || strict_warnings > 0;
+    // The Lean gate can only strengthen the ordinary verdict. Do not write
+    // an artifact when the program already failed any of Soma's checks.
+    let export = lean.as_ref().and_then(|path| path.as_deref());
+    let lean_error = certificate.as_ref().filter(|_| !soma_failed).and_then(|cert| {
+        if manifest_path.is_some() && manifest.is_none() {
+            return Some("cannot read or parse soma.toml to determine the temporal clauses".to_string());
+        }
+        if declares_props && !targeted_present {
+            return Some("no targeted machine received the declared temporal clauses".to_string());
+        }
+        cert.check(export).err()
+    });
+    let has_failures = soma_failed || lean_error.is_some();
 
     if json {
         // Machine-readable JSON output for agents
@@ -1571,8 +1604,14 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
         let mut output = commands::verify_json(!has_failures, if has_failures { "VERIFY FAILED" } else { "VERIFY OK" });
         output["state_machines"] = serde_json::json!(sm_results);
         output["temporal"] = serde_json::json!(temporal_results);
+        if let Some(cert) = &certificate {
+            output["lean"] = cert.report(soma_failed, lean_error.as_deref(), export);
+        }
         output["hordes"] = serde_json::json!(horde_lines.iter().map(|(ok, l)| serde_json::json!({"status": if *ok { "pass" } else { "warning" }, "message": format!("cost: {}", l)})).collect::<Vec<_>>());
         output["errors"] = serde_json::json!(unknown_states.iter().map(|u| serde_json::json!({"level": "error", "kind": "verify", "message": u})).collect::<Vec<_>>());
+        if let Some(e) = &lean_error {
+            output["errors"].as_array_mut().unwrap().push(serde_json::json!({"level": "error", "kind": "lean", "message": e}));
+        }
         output["cells"] = serde_json::json!(all_cell_names);
         if !hole_notes.is_empty() { output["holes"] = serde_json::json!(hole_notes); }
         if owed > 0 { output["owed_rules"] = serde_json::json!(owed); }
@@ -1631,6 +1670,19 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
     }
 
     if !json {
+        if let Some(cert) = &certificate {
+            if soma_failed { println!("Lean skipped because Soma verification failed"); }
+            else if let Some(e) = &lean_error { println!("✗ Lean: {e}"); }
+            else {
+                println!("Lean checked dispatch and reachability for {} machine(s) and {} temporal clause(s)", cert.machines, cert.properties.len());
+                if cert.modeled > 0 || !cert.external.is_empty() {
+                    println!("  Guards modeled: {}. External guards: {}", cert.modeled, cert.external.len());
+                    for guard in &cert.external { println!("    {guard}"); }
+                }
+                println!("  Scope: {}", commands::lean::SCOPE);
+                if let Some(out) = export { println!("  Replay: lean {}", out.display()); }
+            }
+        }
         for u in &unknown_states {
             if u.starts_with("soma.toml") { eprintln!("error: {}", u); }
             else { eprintln!("error: soma.toml: {} — a property about a state that does not exist proves nothing", u); }
@@ -1644,6 +1696,7 @@ fn cmd_verify(files: &[PathBuf], json: bool, strict: bool) {
             not_judged.as_ref().map(|n| format!(" — {}", checker::fidelity::line(n))).unwrap_or_default());
         if has_failures {
             let mut why: Vec<String> = Vec::new();
+            if lean_error.is_some() { why.push("Lean certificate check failed".to_string()); }
             if check_failed { why.push("soma check failed".to_string()); }
             if structural > 0 { why.push(format!("{} cell{} with failed checks — state machine or invariants (see ✗ lines)", structural, if structural == 1 { "" } else { "s" })); }
             if temporal > 0 { why.push(format!("{} temporal propert{} failed", temporal, if temporal == 1 { "y" } else { "ies" })); }

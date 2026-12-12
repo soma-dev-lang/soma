@@ -22,6 +22,7 @@ pub mod agent_setup;
 pub mod fill;
 pub mod prove;
 pub mod law_prove;
+pub mod lean;
 pub mod refute;
 pub mod refs;
 pub mod docs;
@@ -132,10 +133,12 @@ pub static JSON_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// here is meant for another process (not a lost event)
 pub static HAS_PEERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Set by `soma verify`: a fatal error before any proof (unreadable file,
-/// bad soma.toml, lex/parse/import error) still ends with the one verdict
-/// line verify promises.
-pub static VERIFY_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Remember the requested checks even if loading the program fails before
+/// the verifier can build a certificate.
+pub struct VerifyMode {
+    pub lean: bool,
+}
+pub static VERIFY_MODE: std::sync::OnceLock<VerifyMode> = std::sync::OnceLock::new();
 
 /// The message of the error that stops a program from loading (for the
 /// `--json` object: a parse error printed nothing on stdout).
@@ -214,9 +217,10 @@ fn load_failure_json(kind: &str, message: &str, fix: Option<&str>) -> serde_json
     // syntax errors come structured, all of them
     let collected = FATAL_ERRORS.lock().map(|m| m.clone()).unwrap_or_default();
     let errs = if collected.is_empty() { vec![err] } else { collected };
-    if VERIFY_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+    if let Some(mode) = VERIFY_MODE.get() {
         let mut doc = verify_json(false, "VERIFY FAILED — the program does not load");
         doc["errors"] = serde_json::json!(errs);
+        if mode.lean { doc["lean"] = lean::Certificate::default().report(true, None, None); }
         doc
     } else if TEST_MODE.load(std::sync::atomic::Ordering::Relaxed) {
         // `soma test --json`: the report's one schema (test_json)
@@ -248,7 +252,7 @@ fn load_failure_json(kind: &str, message: &str, fix: Option<&str>) -> serde_json
 }
 
 pub fn fatal_exit() -> ! {
-    if VERIFY_MODE.load(std::sync::atomic::Ordering::Relaxed) && !JSON_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+    if VERIFY_MODE.get().is_some() && !JSON_MODE.load(std::sync::atomic::Ordering::Relaxed) {
         println!("VERIFY FAILED — the program does not load (fix the error above, then verify)");
     }
     if JSON_MODE.load(std::sync::atomic::Ordering::Relaxed) && !JSON_DONE.load(std::sync::atomic::Ordering::Relaxed) {

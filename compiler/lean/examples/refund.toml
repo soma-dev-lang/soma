@@ -1,0 +1,10 @@
+[package]
+name = "refund-guard"
+[agent]
+mock = "echo"
+[verify]
+cells = ["RefundAgent"]
+[verify.before.paid]
+requires = ["decided"]
+[verify.after.denied]
+never = ["paid"]

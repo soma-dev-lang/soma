@@ -90,6 +90,26 @@ soma fill app.cell Counter.reset         # write that body (on stdin); it comes 
 
 [The method](https://soma-lang.dev/guide/method) is the whole of it.
 
+### Replay state machine proofs in Lean 4
+
+With the compiler built from this checkout and Lean available, run
+
+```bash
+compiler/target/release/soma verify rebalancer/app.cell --lean=Rebalance.lean
+lean Rebalance.lean
+```
+
+Use a new file name, or pass `--lean` alone to check without saving.
+Lean checks transition order, reachability, supported guards and
+single-machine temporal clauses. It proves safety for each ID across
+interleaved calls and rollback in a sequential model. Progress requires
+successful moves until a terminal state.
+
+The [Treasury example](compiler/lean/README.md#treasury) proves that a
+payment reaching `paid` without sign-off has a committed authorization for
+the same ID whose guard read an integer amount at most 500. See the
+[assumptions and limits](compiler/lean/README.md#trust-boundary).
+
 ## Proof-carrying demo apps
 
 Each is a complete, working application where the safety property is a

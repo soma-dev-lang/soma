@@ -593,6 +593,20 @@ pub struct StateMachineSection {
 }
 
 impl StateMachineSection {
+    /// Runtime dispatch in declaration order. The first matching target
+    /// supplies the guard. Lean replays this exact row, including its indices.
+    pub fn outgoing<'a>(&'a self, state: &'a str) -> impl Iterator<Item = (usize, &'a Transition)> + 'a {
+        self.transitions.iter().enumerate().filter_map(move |(i, item)| {
+            let t = &item.node;
+            let applies = if t.from == "*" {
+                self.wildcard_applies(t, state)
+            } else {
+                t.from == state
+            };
+            applies.then_some((i, t))
+        })
+    }
+
     /// Does the wildcard edge `t` (`* -> x [except […]]`) leave `state`?
     /// `*` means EVERY state — `* -> deleted` must also delete a `read`
     /// message — so a wildcard un-terminates otherwise final states unless

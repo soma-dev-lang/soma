@@ -34,6 +34,35 @@ A failed property prints a counter-example path. A property that names a
 state no machine declares is an error. `soma verify` refuses a program that
 fails `soma check`.
 
+### Optional Lean 4 replay
+
+`soma verify app.cell --lean` asks Lean to check the interpreter's ordered
+transition candidates against the declarations and each top-level state
+graph. Lean also checks reachability and the single-machine
+`always`, `never`, `eventually`, `after` and `before` clauses. Use
+`--lean=Graph.lean` to save a standalone proof in a new file after it
+passes. Replay it with `lean Graph.lean`. A missing Lean executable,
+no top-level machine or a rejected proof fails the command.
+
+The model starts with empty status storage. Calls for different IDs may
+alternate. Lean proves that rollback restores previous statuses, including
+absence, even for nested `try` blocks within a transaction. Safety follows
+for each ID's committed history. Progress assumes successful moves
+continue until a state with no outgoing candidates.
+
+Guards use the move's ID, source and destination and supplied Int, Bool,
+String, Unit and map values. For `before` with `assuming`, Lean checks an
+integer witness and proves that each excluded guard contradicts the
+premise on that move. For example, Treasury's `amount > 500` applies
+when the direct authorization guard is selected. Settlement needs no
+`amount`. Unsupported guards remain possible and appear in the report.
+
+The proof assumes sequential execution, reliable storage and supplied
+handler values and transaction outcomes. It leaves source translation,
+Rust execution, floating-point inputs, handler behavior, deadlock
+classification, cross-machine rules, business laws and data invariants
+outside its scope.
+
 ## 1b. CHECKED statically — by `soma check`, on every load of the program
 
 | Property | Meaning |

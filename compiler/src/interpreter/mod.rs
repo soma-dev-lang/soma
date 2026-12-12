@@ -6834,18 +6834,11 @@ impl Interpreter {
             }
         }
 
-        // Find matching transition
-        let transition = sm.transitions.iter().find(|t| {
-            (t.node.from == current || (t.node.from == "*" && sm.wildcard_applies(&t.node, &current))) && t.node.to == target
-        });
-
-        let transition = match transition {
-            Some(t) => t,
+        // A failed guard rejects this move. Never try a later matching edge.
+        let transition = match sm.outgoing(&current).find(|(_, t)| t.to == target) {
+            Some((_, t)) => t,
             None => {
-                let valid: Vec<String> = sm.transitions.iter()
-                    .filter(|t| t.node.from == current || (t.node.from == "*" && sm.wildcard_applies(&t.node, &current)))
-                    .map(|t| t.node.to.clone())
-                    .collect();
+                let valid: Vec<_> = sm.outgoing(&current).map(|(_, t)| t.to.as_str()).collect();
                 return Err(RuntimeError::RequireFailed(format!(
                     "invalid transition: {} → {}. Current state: '{}'. Valid targets: [{}]",
                     current, target, current, valid.join(", ")
@@ -6855,7 +6848,7 @@ impl Interpreter {
 
         effect_trace::log_edge(&current, target);
         // Clone guard if present (to release borrow on self before eval_expr)
-        let guard_clone = transition.node.guard.as_ref().map(|g| g.node.clone());
+        let guard_clone = transition.guard.as_ref().map(|g| g.node.clone());
 
         // Evaluate guard expression if present
         if let Some(guard_expr) = guard_clone {
@@ -7430,9 +7423,8 @@ impl Interpreter {
             })
             .unwrap_or(sm.initial.clone());
 
-        let targets: Vec<Value> = sm.transitions.iter()
-            .filter(|t| t.node.from == current || (t.node.from == "*" && sm.wildcard_applies(&t.node, &current)))
-            .map(|t| Value::String(t.node.to.clone()))
+        let targets: Vec<Value> = sm.outgoing(&current)
+            .map(|(_, t)| Value::String(t.to.clone()))
             .collect();
 
         Value::List((targets).into())
@@ -8590,6 +8582,81 @@ mod tests {
         }
 
         std::env::remove_var("SOMA_LLM_MOCK");
+    }
+
+    // ── Transition dispatch ────────────────────────────────────────
+
+    #[test]
+    fn unguarded_dispatch_agrees_with_graph_for_every_source_and_target() {
+        let source = r#"cell T {
+            state flow {
+                initial: ready
+                ready -> ready
+                ready -> active
+                active -> done
+                active -> cancelled
+                * -> cancelled except [done]
+            }
+        }"#;
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut interp = Interpreter::new(&program);
+        interp.reset_state_machine_storage();
+        let machine = &interp.state_machines[&("T".into(), "flow".into())];
+        let graph = crate::checker::temporal::StateMachineGraph::from_ast(machine);
+        assert_eq!(interp.do_get_status_for("T", "id").unwrap().to_string(), graph.initial);
+        for from in &graph.states {
+            for to in graph.states.iter().map(String::as_str).chain(["unknown"]) {
+                let edge = graph.adj[from].iter().any(|(t, _)| t == to);
+                for expected in [None, Some(from.as_str()), Some("other")] {
+                    interp.storage["__sm_T_flow"].set("id", StoredValue::String(from.clone()));
+                    let result = interp.do_transition_from_for("T", "id", expected, to);
+                    let accepted = edge && expected != Some("other");
+                    assert_eq!(result.is_ok(), accepted, "{from} -> {to}, expected {expected:?}: {result:?}");
+                    let status = interp.do_get_status_for("T", "id").unwrap().to_string();
+                    assert_eq!(status, if accepted { to } else { from.as_str() });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_tests_only_the_first_matching_guard() {
+        // The checker also rejects conflicting guards. Exercise the
+        // interpreter directly to pin down its declaration-order semantics.
+        let guarded = "ready -> done { guard { false } }";
+        let wildcard = "* -> done";
+        for (first, second, allowed) in [(guarded, wildcard, false), (wildcard, guarded, true)] {
+            let source = format!("cell T {{ state flow {{ initial: ready  {first}  {second} }} }}");
+            let tokens = Lexer::new(&source).tokenize().unwrap();
+            let program = Parser::new(tokens).parse_program().unwrap();
+            let mut interp = Interpreter::new(&program);
+            interp.reset_state_machine_storage();
+            let result = interp.do_transition_for("T", "id", "done");
+            if allowed {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().kind(), "guard_failed");
+            }
+            let status = interp.do_get_status_for("T", "id").unwrap().to_string();
+            assert_eq!(status, if allowed { "done" } else { "ready" });
+        }
+    }
+
+    #[test]
+    fn wildcard_cannot_move_a_stale_instance_even_if_its_state_is_star() {
+        let tokens = Lexer::new("cell T { state flow { initial: ready  * -> cancelled } }")
+            .tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut interp = Interpreter::new(&program);
+        interp.reset_state_machine_storage();
+        for stale in ["retired", "*"] {
+            interp.storage["__sm_T_flow"].set("id", StoredValue::String(stale.into()));
+            let result = interp.do_transition_for("T", "id", "cancelled");
+            assert_eq!(result.unwrap_err().kind(), "invalid_transition");
+            assert_eq!(interp.do_get_status_for("T", "id").unwrap().to_string(), stale);
+            assert!(matches!(interp.do_valid_transitions_for("T", "id"), Value::List(xs) if xs.is_empty()));
+        }
     }
 
     // ── Transition error messages ──────────────────────────────────

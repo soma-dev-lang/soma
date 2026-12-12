@@ -1,0 +1,8 @@
+[package]
+name = "warehouse"
+[verify]
+cells = ["Reservations"]
+[verify.before.shipped]
+requires_all = ["held", "picked"]
+[verify.after.released]
+never = ["shipped"]

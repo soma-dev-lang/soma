@@ -21,6 +21,15 @@ jobs:
       - name: Compiler and runtime regressions
         working-directory: compiler
         run: cargo test --release --locked --no-fail-fast
+      - name: Replay state machines, guards and rollback in Lean and reject altered proofs
+        run: |
+          curl -fsSL --retry 3 https://github.com/leanprover/elan/releases/download/v4.2.1/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "4e717523217af592fa2d7b9c479410a31816c065d66ccbf0c2149337cfec0f5c  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          lean -DwarningAsError=true compiler/lean/Temporal.lean
+          cargo test --manifest-path compiler/Cargo.toml --release --locked --test lean_replay -- --ignored
       - name: Independent numeric reference
         env:
           SOMA: compiler/target/release/soma
