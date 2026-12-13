@@ -5,7 +5,7 @@ cell Risk {
     on total_exposure(n: Int) [native] {
         let positions = []
         for i in range(0, n) {
-            positions.push(i * 100)
+            positions.push(try { i * 100 } ?? 0)
         }
         return sum(positions)
     }

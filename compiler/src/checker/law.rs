@@ -1896,8 +1896,11 @@ fn served_by(view: &CellView, signal: &str) -> BTreeSet<(String, bool)> {
         if !seen.insert(h.clone()) { continue; }
         let Some((text, _)) = view.bodies.get(&h) else { continue };
         out.extend(unders(text));
-        for other in view.bodies.keys() {
-            if !seen.contains(other) && text.contains(&format!("FnCall {{ name: \"{}\"", other)) { todo.push(other.clone()); }
+        // the names it calls, read once (asking the text for each of the
+        // cell's handlers in turn was a third of the check of a large cell)
+        for part in text.split("FnCall { name: \"").skip(1) {
+            let other = part.split('"').next().unwrap_or("");
+            if !seen.contains(other) && view.bodies.contains_key(other) { todo.push(other.to_string()); }
         }
     }
     out

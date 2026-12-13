@@ -697,12 +697,15 @@ fn printf_subset(fmt: &str, args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 thread_local! {
-    static REGEX_CACHE: std::cell::RefCell<std::collections::HashMap<String, regex::Regex>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static REGEX_CACHE: std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<regex::Regex>>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-fn cached_regex(pat: &str) -> Result<regex::Regex, regex::Error> {
+/// The compiled pattern, shared: a clone of a `Regex` starts with an empty
+/// matcher cache, and rebuilding that cache at every call cost more than
+/// the match itself.
+pub(crate) fn cached_regex(pat: &str) -> Result<std::rc::Rc<regex::Regex>, regex::Error> {
     if let Some(r) = REGEX_CACHE.with(|c| c.borrow().get(pat).cloned()) { return Ok(r); }
-    let r = regex::Regex::new(pat)?;
+    let r = std::rc::Rc::new(regex::Regex::new(pat)?);
     REGEX_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() >= 256 { c.clear(); }

@@ -79,3 +79,61 @@ buffer / hashmap / strbuf primitives exist ONLY in `[native]` handlers
 (`soma check` refuses them elsewhere); everything else in the list, `sin`,
 `regex_*`, `read_stdin` included, works in interpreted handlers too.
 
+## Handlers over lists, maps and strings (7.0)
+
+`[native]` on a handler whose values are lists, maps, records or strings to
+cut compiles it to Rust too — with every handler of the cell it calls,
+`[native]` or not. Nothing to write differently: the same handler, the same
+values, the same answer.
+
+```
+on words(text: String) [native] {
+    let seen = map()
+    for w in fields(text) { seen = with(seen, w, (seen[w] ?? 0) + 1) }
+    return sort_by(keys(seen), k => 0 - seen[k])
+}
+```
+
+The rule that keeps it the interpreter's answer: the compiled code carries
+the plain cases of the language; in any other case it asks the interpreter
+(a builtin it does not carry, an operator on values it does not read) or
+stops, and the handler runs again interpreted from the same arguments. An
+error is always raised by the interpreter, with its words. So what is
+compiled must be pure:
+
+- parameters typed Int, Float, String, Bool, List, Map, `List<Int|String|Bool>`,
+  `Map<String, Int|String|Bool>` or Any (the handler marked `[native]` itself
+  may take any type: the interpreter checked its arguments)
+- `let`, assignment, `xs[i] = v`, `if` / `while` / `for` (over a list, a
+  range, `split(text, "")`), `break` / `continue`, `return`, `match` on
+  literals, alternatives and a name, `??`, interpolated strings, records and
+  struct variants built and read (`p.x`), lambdas where `map` / `filter` /
+  `find` / `any` / `all` / `count` / `sort_by` take one
+- `xs.push(v)`, `m.set(k, v)`, `m.delete(k)` on a local; `with` / `without` /
+  `push` / `+` written `x = with(x, …)` change the local in place
+- every builtin that only reads its arguments, and the handlers of the cell
+- not: a memory slot, a state, another cell, a signal of the face, `emit`,
+  `require` / `ensure`, `try` and `?`, `match` on a variant, a map, a prefix
+  or a range, a `[loop_bound]`, a lambda kept as a value, a `for` as the last
+  statement without `return`. `soma check` names the first one it meets and
+  the path of calls to it; the handler is then refused, not interpreted.
+
+A handler the numeric vocabulary takes stays in the numeric mode (machine
+types, `/` typed as above). In this mode `/` is the interpreter's (`7 / 2`
+is 3.5) and an Int past 64 bits is computed by the interpreter.
+
+Costs. Values keep their dynamic form (reference-counted lists, maps and
+strings): expect several times the interpreter, not the speed of the numeric
+mode. Measured on a 5,000-line text-analysis program (142 handlers reached
+from one `[native]` entry, 597 source files in): 23.4 s interpreted, 0.95 s
+compiled, 0.14 s for the same analysis written in Rust. The call crosses the
+boundary once: arguments in, answer out; nothing is serialized between the
+compiled handlers. `SOMA_NATIVE_STATS=1` prints, per handler, the calls, the
+time, how many were left to the interpreter and what was asked of it;
+`SOMA_NATIVE_CHECK=1` runs each call both ways and reports a difference.
+
+`soma run` remembers, beside the program (`.soma_cache/check/`), that a
+check of more than a moment passed for exactly these sources and this
+binary, and which library holds the compiled handlers: the next run of the
+same program starts without checking or generating again.
+`SOMA_NO_CHECK_CACHE=1` checks every time.

@@ -1,5 +1,6 @@
 pub mod builtins;
 pub mod native_ffi;
+pub mod native_dyn_ffi;
 pub mod jit;
 pub mod soma_int;
 pub mod record_log;
@@ -816,6 +817,10 @@ pub struct Interpreter {
     /// RFC 0014: the stretches of the journal a signal that was itself held
     /// wrote, in this unit — (journal_gen, from, to)
     law_judged: Vec<(u64, usize, usize)>,
+    /// What the declarations say of a slot, by cell then slot: asked at
+    /// every slot method (each answer scanned the cells' sections and the
+    /// invariants again). Emptied when a cell is registered.
+    slot_facts_known: std::cell::RefCell<FxHashMap<String, FxHashMap<String, std::rc::Rc<SlotFacts>>>>,
     /// handler name → the parameter counts it is defined with (any cell).
     /// Drives call resolution: `f(a, b)` is the user's handler when one
     /// takes 2 arguments, the builtin `f` otherwise. User definitions
@@ -1033,6 +1038,8 @@ pub fn key_text(v: &Value) -> String {
             if let Some(i) = rug::Integer::from_f64(*f) { return i.to_string(); }
         }
     }
+    // (a text is its own key: no formatter for the common case)
+    if let Value::String(s) = v { return s.clone(); }
     format!("{}", v)
 }
 
@@ -1136,6 +1143,18 @@ fn collect_cell_invariants(cell: &CellDef, invariants: &mut HashMap<String, Vec<
 /// .soma_data/soma.db whatever the slots of the program.
 pub static PERSIST_MACHINES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What the declarations say of one memory slot (`Interpreter::slot_facts`).
+struct SlotFacts {
+    /// `Cell.slot`, its key in the storage
+    prefixed: String,
+    kind: &'static str,
+    value_type: Option<String>,
+    int_keys: bool,
+    has_invariants: bool,
+    invariants_use_size: bool,
+    invariants_use_key: bool,
+}
+
 /// 3.0: what a face says of one signal beyond its types.
 pub(crate) struct FaceContract {
     /// the face's own parameters: the clauses use these names
@@ -1153,7 +1172,18 @@ pub(crate) struct FaceContract {
 }
 
 /// RFC 0014: where the value of `old(state(arg))`, read when the signal was entered, is kept in its environment.
-fn old_key(name: &str, arg: &GuardOperand) -> String { format!("{}{:?}", name, arg) }
+fn old_key(name: &str, arg: &GuardOperand) -> String {
+    // (the usual argument, a parameter, without the formatter: this key is made at every read)
+    if let GuardOperand::Param(p) = arg {
+        let mut key = String::with_capacity(name.len() + p.len() + 9);
+        key.push_str(name);
+        key.push_str("Param(\"");
+        key.push_str(p);
+        key.push_str("\")");
+        return key;
+    }
+    format!("{}{:?}", name, arg)
+}
 
 fn collect_face_contracts(cell: &CellDef, out: &mut HashMap<HandlerKey, Arc<FaceContract>>) {
     for section in &cell.sections {
@@ -1267,6 +1297,7 @@ impl Interpreter {
             law_maps,
             law_holds_keys,
             law_judged: Vec::new(),
+            slot_facts_known: Default::default(),
             cell_order,
             handler_arities,
             max_depth: 512,
@@ -1401,6 +1432,7 @@ impl Interpreter {
             self.cell_order.push(cell.name.clone());
         }
         self.cells.insert(cell.name.clone(), cell);
+        self.slot_facts_known.borrow_mut().clear();
     }
 
     /// Inject storage backends for memory slots
@@ -1846,16 +1878,31 @@ impl Interpreter {
         let _quiet = effect_trace::quiet();
         let Some(journal) = self.journal.as_ref() else { return Vec::new() };
         let gen = self.journal_gen;
-        let judged: Vec<(usize, usize)> = self.law_judged.iter().filter(|(g, _, _)| *g == gen).map(|(_, a, b)| (*a, *b)).collect();
+        // `law_judged` holds one generation, in the order the signals ended:
+        // their `to` never decreases (a rollback drops what lies past its
+        // mark). Only the ranges that end past `from` can cover a write of
+        // this signal — the others were read again at every call (a batch
+        // of 50 000 judged calls spent a fifth of its time here)
+        let first = if self.law_judged.first().is_some_and(|(g, _, _)| *g == gen) { self.law_judged.partition_point(|(_, _, to)| *to <= from) } else { 0 };
+        let judged: Vec<(usize, usize)> = self.law_judged[first..].iter().filter(|(g, _, _)| *g == gen).map(|(_, a, b)| (*a, *b)).collect();
+        if self.law_maps.is_empty() { return Vec::new(); }
+        // a key that names, for every state of the law, an entity the
+        // signal is called with is the action's to change: nothing of it is
+        // compared below, so nothing of it is read (a signal that writes
+        // only under its own entity read every state twice per call)
+        let all_its = |key: &String, maps: &[(String, String, String, Spanned<Expr>, String)]|
+            maps.iter().all(|(_, _, _, _, entity)| exempt.iter().any(|(e, k)| e == entity && k == key));
         let mut keys: Vec<String> = Vec::new();
-        let mut writes: Vec<(Arc<dyn StorageBackend>, String, Option<crate::runtime::storage::StoredValue>)> = Vec::new();
         for (i, op) in journal.iter().enumerate().skip(from) {
-            let UndoOp::Restore { backend, key, prev } = op else { continue };
-            writes.push((backend.clone(), key.clone(), prev.clone()));
-            if judged.iter().any(|(a, b)| *a <= i && i < *b) || keys.contains(key) { continue; }
+            let UndoOp::Restore { key, .. } = op else { continue };
+            if judged.iter().any(|(a, b)| *a <= i && i < *b) || keys.contains(key) || all_its(key, &self.law_maps) { continue; }
             keys.push(key.clone());
         }
-        if keys.is_empty() || self.law_maps.is_empty() { return Vec::new(); }
+        if keys.is_empty() { return Vec::new(); }
+        let writes: Vec<(Arc<dyn StorageBackend>, String, Option<crate::runtime::storage::StoredValue>)> = journal.iter().skip(from).filter_map(|op| match op {
+            UndoOp::Restore { backend, key, prev } => Some((backend.clone(), key.clone(), prev.clone())),
+            _ => None,
+        }).collect();
         let maps = self.law_maps.clone();
         let read = |me: &mut Self| -> Vec<Option<String>> {
             let mut out = Vec::new();
@@ -1973,7 +2020,16 @@ impl Interpreter {
             while bound.len() < contract.params.len() { bound.push(Value::Map(Default::default())); }
         }
         let well_formed = bound.len() == contract.params.len()
-            && contract.params.iter().zip(bound.iter()).all(|(p, a)| check_param_type(p, a.clone()).is_ok());
+            && contract.params.iter().zip(bound.iter()).all(|(p, a)| {
+                // (a value of the plain type named is well formed as it is: no copy to ask)
+                let plain = match (&p.ty.node, a) {
+                    (TypeExpr::Simple(t), Value::String(_)) => t == "String" || t == "Any",
+                    (TypeExpr::Simple(t), Value::Int(_)) => t == "Int" || t == "Any",
+                    (TypeExpr::Simple(t), Value::Bool(_)) => t == "Bool" || t == "Any",
+                    _ => false,
+                };
+                plain || check_param_type(p, a.clone()).is_ok()
+            });
         if !well_formed {
             return self.call_signal_body(cell_name, signal_name, args);
         }
@@ -2115,7 +2171,8 @@ impl Interpreter {
                         return Err(RuntimeError::Domain { kind: "law".to_string(), message });
                     }
                     let to = self.journal.as_ref().map_or(from, |j| j.len());
-                    self.law_judged.retain(|(g, _, _)| *g == gen);
+                    // (one generation at a time: the first entry tells whether any is stale)
+                    if self.law_judged.first().is_some_and(|(g, _, _)| *g != gen) { self.law_judged.clear(); }
                     self.law_judged.push((gen, from, to));
                 }
             }
@@ -2192,7 +2249,7 @@ impl Interpreter {
         let native_key = (cell_name.to_string(), signal_name.to_string());
         // the declared parameter types, as for an interpreted handler: the
         // FFI reinterpreted the bits (sq(2.5) squared 2.5's bit pattern)
-        let args = if self.native_handlers.contains_key(&native_key) {
+        let args = if self.native_handlers.get(&native_key).is_some_and(|n| n.dynamic.is_none()) {
             let params: Option<Vec<Param>> = self.cells.get(cell_name).and_then(|c| c.sections.iter().find_map(|s| match &s.node {
                 Section::OnSignal(on) if on.signal_name == signal_name => Some(on.params.clone()),
                 _ => None,
@@ -2228,7 +2285,30 @@ impl Interpreter {
                 }
             }
         }
-        if self.native_handlers.contains_key(&native_key) && self.handler_stubs.values().all(|q| q.is_empty()) {
+        // the dynamic mode (lists, maps, strings): it answers with the
+        // interpreter's own result, or it does not answer and the handler
+        // — which is pure — is interpreted below, from the same arguments
+        let dynamic = self.native_handlers.get(&native_key).and_then(|n| n.dynamic.clone());
+        if let Some(entry) = &dynamic {
+            if self.handler_stubs.values().all(|q| q.is_empty()) && self.fuel.is_none() && !effect_trace::on()
+                && self.current_depth + 200 < self.max_depth
+            {
+                if let Some(val) = native_dyn_ffi::call(self, cell_name, entry, &args) {
+                    if std::env::var_os("SOMA_NATIVE_CHECK").is_some() {
+                        let again = self.call_signal_interpreted(cell_name, signal_name, args.clone());
+                        match &again {
+                            Ok(v) if deep_equal(v, &val) => {}
+                            Ok(v) => eprintln!("[native check] {}.{}: native and interpreted differ\n  native:      {}\n  interpreted: {}", cell_name, signal_name,
+                                { let t: String = format!("{}", val).chars().take(400).collect(); t }, { let t: String = format!("{}", v).chars().take(400).collect(); t }),
+                            Err(e) => eprintln!("[native check] {}.{}: native answered, interpreted raised: {}", cell_name, signal_name, e),
+                        }
+                    }
+                    return self.check_face_return(cell_name, signal_name, val);
+                }
+                if std::env::var_os("SOMA_NATIVE_CHECK").is_some() { eprintln!("[native check] {}.{}: left to the interpreter", cell_name, signal_name); }
+            }
+        }
+        if dynamic.is_none() && self.native_handlers.contains_key(&native_key) && self.handler_stubs.values().all(|q| q.is_empty()) {
             let native = self.native_handlers.get(&native_key).unwrap();
             match native_ffi::call_native(native, &args) {
                 Ok(val) => {
@@ -2299,6 +2379,16 @@ impl Interpreter {
             err => err,
         };
         result
+    }
+
+    /// The handler's interpreted answer, whatever was compiled for it
+    /// (SOMA_NATIVE_CHECK compares the two).
+    fn call_signal_interpreted(&mut self, cell_name: &str, signal_name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        let key = (cell_name.to_string(), signal_name.to_string());
+        let saved = self.native_handlers.remove(&key);
+        let r = self.call_signal_body(cell_name, signal_name, args);
+        if let Some(n) = saved { self.native_handlers.insert(key, n); }
+        r
     }
 
     fn face_return_type(&self, cell_name: &str, signal_name: &str) -> Option<Spanned<TypeExpr>> {
@@ -2433,6 +2523,52 @@ impl Interpreter {
     }
 
     // We use a separate error type internally to handle early returns
+    /// `Name { field: value, … }` from its evaluated fields: a struct variant
+    /// of a sum type, or a plain record. (Native code builds records here too.)
+    pub(crate) fn build_record(&mut self, type_name: &str, fields: Vec<(String, Value)>) -> Result<Value, ExecError> {
+        // Two cases:
+        //   1. Struct-variant constructor: `Accepted { id, price }` where
+        //      Accepted is a registered variant.
+        //   2. Plain record literal: `User { name, age }`.
+        if let Some((vtype, shape)) = self.variant_registry.get(type_name).cloned() {
+            if let VariantShape::Struct(expected) = shape {
+                let mut entries = IndexMap::new();
+                for (field_name, val) in fields {
+                    entries.insert(field_name, val);
+                }
+                // Soft check: warn if fields don't match the variant declaration.
+                for f in &expected {
+                    if !entries.contains_key(f) {
+                        return Err(ExecError::Runtime(RuntimeError::TypeError(format!(
+                            "variant '{}' missing field '{}'",
+                            type_name, f
+                        ))));
+                    }
+                }
+                // the declared field types: `Charged { tx: 1 }` for
+                // `tx: String` was built and handed around
+                let fields = self.coerce_variant_fields(&vtype, type_name, VariantValue::Struct(entries))
+                    .map_err(|m| ExecError::Runtime(RuntimeError::TypeError(m)))?;
+                if let Err(m) = self.variant_ok(&vtype, type_name, &fields) {
+                    return Err(ExecError::Runtime(RuntimeError::Domain { kind: "type".to_string(), message: m }));
+                }
+                return Ok(Value::Variant {
+                    type_name: vtype,
+                    variant: type_name.to_string(),
+                    fields,
+                });
+            }
+            return Err(ExecError::Runtime(RuntimeError::TypeError(format!("variant '{}' does not have named fields", type_name))));
+        }
+        // Fall through to record literal.
+        let mut entries = IndexMap::new();
+        entries.insert("_type".to_string(), Value::String(type_name.to_string()));
+        for (field_name, val) in fields {
+            entries.insert(field_name, val);
+        }
+        Ok(Value::Map((entries).into()))
+    }
+
     fn exec_body(
         &mut self,
         body: &[Spanned<Statement>],
@@ -3296,49 +3432,11 @@ impl Interpreter {
             }
 
             Expr::Record { type_name, fields } => {
-                // Two cases:
-                //   1. Struct-variant constructor: `Accepted { id, price }` where
-                //      Accepted is a registered variant.
-                //   2. Plain record literal: `User { name, age }`.
-                if let Some((vtype, shape)) = self.variant_registry.get(type_name).cloned() {
-                    if let VariantShape::Struct(expected) = shape {
-                        let mut entries = IndexMap::new();
-                        for (field_name, field_expr) in fields {
-                            let val = self.eval_expr(&field_expr.node, env, cell_name, signal_name)?;
-                            entries.insert(field_name.clone(), val);
-                        }
-                        // Soft check: warn if fields don't match the variant declaration.
-                        for f in &expected {
-                            if !entries.contains_key(f) {
-                                return Err(ExecError::Runtime(RuntimeError::TypeError(format!(
-                                    "variant '{}' missing field '{}'",
-                                    type_name, f
-                                ))));
-                            }
-                        }
-                        // the declared field types: `Charged { tx: 1 }` for
-                        // `tx: String` was built and handed around
-                        let fields = self.coerce_variant_fields(&vtype, type_name, VariantValue::Struct(entries))
-                            .map_err(|m| ExecError::Runtime(RuntimeError::TypeError(m)))?;
-                        if let Err(m) = self.variant_ok(&vtype, type_name, &fields) {
-                            return Err(ExecError::Runtime(RuntimeError::Domain { kind: "type".to_string(), message: m }));
-                        }
-                        return Ok(Value::Variant {
-                            type_name: vtype,
-                            variant: type_name.clone(),
-                            fields,
-                        });
-                    }
-                    return Err(ExecError::Runtime(RuntimeError::TypeError(format!("variant '{}' does not have named fields", type_name))));
-                }
-                // Fall through to record literal.
-                let mut entries = IndexMap::new();
-                entries.insert("_type".to_string(), Value::String(type_name.clone()));
+                let mut vals = Vec::with_capacity(fields.len());
                 for (field_name, field_expr) in fields {
-                    let val = self.eval_expr(&field_expr.node, env, cell_name, signal_name)?;
-                    entries.insert(field_name.clone(), val);
+                    vals.push((field_name.clone(), self.eval_expr(&field_expr.node, env, cell_name, signal_name)?));
                 }
-                Ok(Value::Map((entries).into()))
+                self.build_record(type_name, vals)
             }
 
             Expr::Try(inner) => {
@@ -3748,7 +3846,10 @@ impl Interpreter {
                         if self.slot_kind(cell_name, slot_name) == Some("List") {
                             let backend = self.storage.get(&format!("{}.{}", cell_name, slot_name)).or_else(|| if cell_name.is_empty() || self.is_test_cell(cell_name) { self.storage.get(slot_name.as_str()) } else { None }).cloned();
                             if let Some(b) = backend {
-                                if let Some(e) = self.in_foreign_lambda(&format!("use the memory slot `{}`", slot_name)) { return Err(ExecError::Runtime(e)); }
+                                // (the words only when it is refused: they were written out at every slot method)
+        if self.lambda_is_away() {
+            if let Some(e) = self.in_foreign_lambda(&format!("use the memory slot `{}`", slot_name)) { return Err(ExecError::Runtime(e)); }
+        }
                                 effect_trace::log("read", slot_name);
                                 let len = b.list_len();
                                 self.check_storage_write()?;
@@ -3992,13 +4093,17 @@ impl Interpreter {
         method: &str,
         args: &[Value],
     ) -> Result<Value, ExecError> {
-        if let Some(e) = self.in_foreign_lambda(&format!("use the memory slot `{}`", slot_name)) { return Err(ExecError::Runtime(e)); }
+        // (the words only when it is refused: they were written out at every slot method)
+        if self.lambda_is_away() {
+            if let Some(e) = self.in_foreign_lambda(&format!("use the memory slot `{}`", slot_name)) { return Err(ExecError::Runtime(e)); }
+        }
         if effect_trace::on() {
             let write = matches!(method, "set" | "put" | "delete" | "remove" | "append" | "push" | "clear");
             effect_trace::log(if write { "write" } else { "read" }, slot_name);
         }
-        let prefixed = format!("{}.{}", cell_name, slot_name);
-        let backend = self.storage.get(&prefixed)
+        let facts = self.slot_facts(cell_name, slot_name);
+        let prefixed = &facts.prefixed;
+        let backend = self.storage.get(prefixed)
             // the bare name only without a cell (a test rule): from a cell it
             // reached ANOTHER cell's slot (`"{bal.set(id, -3)}"` skipped the
             // owner's invariant and the privacy rule)
@@ -4059,7 +4164,7 @@ impl Interpreter {
 
         // Is this slot sharded across the cluster?
         let is_sharded = self.cluster.is_some()
-            && self.sharded_slots.contains_key(&prefixed);
+            && self.sharded_slots.contains_key(prefixed);
 
         // A List slot is its append log: len / values / get(i) / first /
         // last read the log (the keyed map underneath is empty, so `.len`
@@ -4240,7 +4345,7 @@ impl Interpreter {
                     )))?;
                 // `__x` keys are the storage's own (hidden from len / keys /
                 // the size invariant: `reg("__b")` grew a proven-bounded slot)
-                if format!("{}", key).starts_with("__") {
+                if match key { Value::String(k) => k.starts_with("__"), Value::Int(_) | Value::Bool(_) | Value::Unit => false, other => format!("{}", other).starts_with("__") } {
                     return Err(ExecError::Runtime(RuntimeError::Domain { kind: "type".to_string(), message: format!(
                         "{}.set(\"{}\", …): keys starting with `__` are reserved by the storage — prefix user keys differently", slot_name, key) }));
                 }
@@ -4296,7 +4401,7 @@ impl Interpreter {
 
                 // In cluster mode: broadcast to peers via EVENT bus
                 if is_sharded {
-                    self.cluster_write(&prefixed, &key_str, Some(value_to_stored(val)))?;
+                    self.cluster_write(prefixed, &key_str, Some(value_to_stored(val)))?;
                 }
 
                 Ok(Value::Unit)
@@ -4349,7 +4454,7 @@ impl Interpreter {
 
                 // Broadcast delete to cluster
                 if is_sharded {
-                    self.cluster_write(&prefixed, &key_str, None)?;
+                    self.cluster_write(prefixed, &key_str, None)?;
                 }
                 Ok(Value::Bool(removed))
             }
@@ -5446,6 +5551,10 @@ impl Interpreter {
     }
 
     fn slot_invariants_use_size(&self, cell_name: &str, slot_name: &str) -> bool {
+        self.slot_facts(cell_name, slot_name).invariants_use_size
+    }
+
+    fn slot_invariants_use_size_declared(&self, cell_name: &str, slot_name: &str) -> bool {
         let owner = self.slot_owner(cell_name, slot_name);
         let cell_name = owner.as_str();
         let invs = self.invariants.get(&format!("{}.{}", cell_name, slot_name)).or_else(|| if cell_name.is_empty() { self.invariants.get(slot_name) } else { None });
@@ -5456,6 +5565,10 @@ impl Interpreter {
     }
 
     fn slot_invariants_use_key(&self, cell_name: &str, slot_name: &str) -> bool {
+        self.slot_facts(cell_name, slot_name).invariants_use_key
+    }
+
+    fn slot_invariants_use_key_declared(&self, cell_name: &str, slot_name: &str) -> bool {
         let owner = self.slot_owner(cell_name, slot_name);
         let cell_name = owner.as_str();
         let invs = self.invariants.get(&format!("{}.{}", cell_name, slot_name)).or_else(|| if cell_name.is_empty() { self.invariants.get(slot_name) } else { None });
@@ -5494,6 +5607,10 @@ impl Interpreter {
     }
 
     fn slot_has_invariants(&self, cell_name: &str, slot_name: &str) -> bool {
+        self.slot_facts(cell_name, slot_name).has_invariants
+    }
+
+    fn slot_has_invariants_declared(&self, cell_name: &str, slot_name: &str) -> bool {
         let owner = self.slot_owner(cell_name, slot_name);
         let cell_name = owner.as_str();
         // the unqualified key only without a cell (a test rule): another
@@ -5515,7 +5632,28 @@ impl Interpreter {
         let cell_name = owner.as_str();
         let prefixed = format!("{}.{}", cell_name, slot_name);
         let invs = match self.invariants.get(&prefixed).or_else(|| if cell_name.is_empty() { self.invariants.get(slot_name) } else { None }) {
-            Some(v) if !v.is_empty() => v.clone(),
+            Some(v) if !v.is_empty() => {
+                // the common rule, `slot >= 1` on a written Int: decided here
+                // when it holds (a refusal takes the long way, for its words)
+                // (not a slot named as one of the rule's own words — `key`,
+                // `size`, `status`… — which that word shadows below)
+                let own_word = matches!(slot_name, "key" | "size" | "status" | "value" | "_slot_len" | "_slot_name" | "_key") || slot_name == INV_SLOT;
+                if op == "write" && !own_word {
+                    if let Some(n) = match val { Value::Int(i) => i.to_i64(), _ => None } {
+                        let holds = |inv: &Expr| match inv {
+                            Expr::CmpOp { left, op, right } => match (&left.node, &right.node) {
+                                (Expr::Ident(id), Expr::Literal(Literal::Int(k))) if id == slot_name => match op {
+                                    CmpOp::Ge => n >= *k, CmpOp::Gt => n > *k, CmpOp::Le => n <= *k, CmpOp::Lt => n < *k, CmpOp::Eq => n == *k, CmpOp::Ne => n != *k,
+                                },
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        if v.iter().all(holds) { return Ok(()); }
+                    }
+                }
+                v.clone()
+            }
             _ => return Ok(()),
         };
         // a delete only matters to a rule BETWEEN slots (the entry it drops
@@ -5771,7 +5909,7 @@ impl Interpreter {
         }
     }
 
-    fn eval_binop(&self, l: &Value, op: BinOp, r: &Value) -> Result<Value, RuntimeError> {
+    pub(crate) fn eval_binop(&self, l: &Value, op: BinOp, r: &Value) -> Result<Value, RuntimeError> {
         // First-class matrix operators. `A * B` is the matrix product when
         // both are matrices (List<List>); `k * M` / `M * k` scale; `A + B`
         // and `A - B` are elementwise on equal-shape matrices. Flat-list
@@ -5868,7 +6006,7 @@ impl Interpreter {
         }
     }
 
-    fn eval_cmpop(&self, l: &Value, op: CmpOp, r: &Value) -> Result<Value, RuntimeError> {
+    pub(crate) fn eval_cmpop(&self, l: &Value, op: CmpOp, r: &Value) -> Result<Value, RuntimeError> {
         // Vectorized comparison masks: `A > 2` → 0/1 matrix, `v > 2` →
         // 0/1 vector (numpy-style; feed the mask to where_mask).
         if let Some(res) = builtins::linalg::try_tensor_cmpop(l, op, r) {
@@ -6964,9 +7102,14 @@ impl Interpreter {
         // a slot of THIS cell; the bare name only from a test cell or no cell — from a cell, a slot of
         // ANOTHER cell of the same name made `xs.push(x)` on a local of that name do nothing, silently
         let bare = (cell_name.is_empty() || self.is_test_cell(cell_name)) && self.storage.contains_key(name);
-        if !bare && !self.storage.contains_key(&format!("{}.{}", cell_name, name)) {
+        let facts = self.slot_facts(cell_name, name);
+        if !bare && !self.storage.contains_key(&facts.prefixed) {
             return None;
         }
+        Some(facts.kind)
+    }
+
+    fn slot_kind_declared(&self, name: &str, cell_name: &str) -> &'static str {
         let declared = |cell: &CellDef| cell.sections.iter().find_map(|s| match s.node {
             Section::Memory(ref mem) => mem.slots.iter().find(|sl| sl.node.name == name).map(|sl| {
                 match &sl.node.ty.node {
@@ -6978,7 +7121,7 @@ impl Interpreter {
         });
         self.cells.get(cell_name).and_then(declared)
             .or_else(|| self.cells.values().find_map(declared))
-            .or(Some("Map"))
+            .unwrap_or("Map")
     }
 
     /// The cell that DECLARES `slot`: a `cell test` helper writing
@@ -7022,7 +7165,7 @@ impl Interpreter {
         // only where a String could not have been stored (a Map / List /
         // record slot, legacy `set(k, to_json(x))`): an `Any` slot gave back
         // a client's text `{"_type": "Admin", …}` as a forged record
-        match self.slot_value_type(cell_name, slot_name).as_deref() {
+        match self.slot_facts(cell_name, slot_name).value_type.as_deref() {
             Some("String") | Some("Any") | None => v,
             _ => auto_deserialize(v),
         }
@@ -7170,6 +7313,26 @@ impl Interpreter {
 
     /// A `Map<Int, V>` slot: its keys are Ints (stored as their digits).
     fn slot_int_keys(&self, cell_name: &str, name: &str) -> bool {
+        self.slot_facts(cell_name, name).int_keys
+    }
+
+    /// The facts of a slot's declaration, read once.
+    fn slot_facts(&self, cell_name: &str, name: &str) -> std::rc::Rc<SlotFacts> {
+        if let Some(known) = self.slot_facts_known.borrow().get(cell_name).and_then(|c| c.get(name)) { return known.clone(); }
+        let facts = std::rc::Rc::new(SlotFacts {
+            prefixed: format!("{}.{}", cell_name, name),
+            kind: self.slot_kind_declared(name, cell_name),
+            value_type: self.slot_value_type_declared(cell_name, name),
+            int_keys: self.slot_int_keys_declared(cell_name, name),
+            has_invariants: self.slot_has_invariants_declared(cell_name, name),
+            invariants_use_size: self.slot_invariants_use_size_declared(cell_name, name),
+            invariants_use_key: self.slot_invariants_use_key_declared(cell_name, name),
+        });
+        self.slot_facts_known.borrow_mut().entry(cell_name.to_string()).or_default().insert(name.to_string(), facts.clone());
+        facts
+    }
+
+    fn slot_int_keys_declared(&self, cell_name: &str, name: &str) -> bool {
         let declared = |cell: &CellDef| cell.sections.iter().find_map(|s| match s.node {
             Section::Memory(ref mem) => mem.slots.iter().find(|sl| sl.node.name == name).map(|sl| matches!(&sl.node.ty.node,
                 TypeExpr::Generic { name, args } if name == "Map" && args.len() == 2 && matches!(&args[0].node, TypeExpr::Simple(k) if k == "Int"))),
@@ -7266,6 +7429,10 @@ impl Interpreter {
     }
 
     fn slot_value_type(&self, cell_name: &str, name: &str) -> Option<String> {
+        self.slot_facts(cell_name, name).value_type.clone()
+    }
+
+    fn slot_value_type_declared(&self, cell_name: &str, name: &str) -> Option<String> {
         let declared = |cell: &CellDef| cell.sections.iter().find_map(|s| match s.node {
             Section::Memory(ref mem) => mem.slots.iter().find(|sl| sl.node.name == name).and_then(|sl| {
                 match &sl.node.ty.node {
@@ -7446,10 +7613,17 @@ impl Interpreter {
     pub(crate) fn find_state_machine_for(&self, cell_name: &str) -> Option<(&StateMachineSection, &Arc<dyn StorageBackend>)> {
         // First: try cell-scoped key (multi-cell programs)
         if !cell_name.is_empty() {
+            thread_local! { static KEY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
             for ((cn, sm_name), sm) in &self.state_machines {
                 if cn == cell_name {
-                    let scoped_key = format!("__sm_{}_{}", cn, sm_name);
-                    if let Some(backend) = self.storage.get(&scoped_key) {
+                    // (the key written into a buffer kept: asked at every state read)
+                    let found = KEY.with(|k| {
+                        let mut k = k.borrow_mut();
+                        k.clear();
+                        k.push_str("__sm_"); k.push_str(cn); k.push('_'); k.push_str(sm_name);
+                        self.storage.get(k.as_str())
+                    });
+                    if let Some(backend) = found {
                         return Some((sm, backend));
                     }
                     // Fallback to legacy key

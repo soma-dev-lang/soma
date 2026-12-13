@@ -26,6 +26,15 @@ fn finish(val: &interpreter::Value) {
 
 pub static FRESH_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
 
+/// `SOMA_PHASES=1`: the milliseconds since the process's first phase, at
+/// each step of `soma run`, on stderr — where a short run spends its time.
+pub(crate) fn phase(name: &str) {
+    use std::sync::OnceLock;
+    static T0: OnceLock<Option<std::time::Instant>> = OnceLock::new();
+    let t0 = T0.get_or_init(|| std::env::var_os("SOMA_PHASES").map(|_| std::time::Instant::now()));
+    if let Some(t0) = t0 { eprintln!("[phase] {:>9.3} ms  {}", t0.elapsed().as_secs_f64() * 1000.0, name); }
+}
+
 pub fn cmd_run(path: &PathBuf, args: &[String], use_jit: bool, signal_flag: Option<&str>, record_all: bool, registry: &mut Registry) {
     crate::interpreter::set_edition_beside(path);
     if use_jit {
@@ -34,20 +43,32 @@ pub fn cmd_run(path: &PathBuf, args: &[String], use_jit: bool, signal_flag: Opti
         eprintln!("  See: https://soma-lang.dev#native");
         eprintln!();
     }
+    phase("start");
     let source = read_source(path);
     let file_str = path.display().to_string();
     let tokens = lex_with_location(&source, Some(&file_str));
     let mut program = parse_with_location(tokens, Some(&source), Some(&file_str));
     resolve_imports(&mut program, path);
+    phase("parsed");
 
     load_meta_cells_from_program(&program, registry, path);
 
     // a program that fails `soma check` does not run (operations.md): two
     // state machines in one cell, an undefined name… used to run anyway
-    {
+    // (a pass is remembered while nothing the check reads has changed)
+    let stamp = super::check_cache::stamp(path);
+    phase("fingerprint");
+    if !stamp.as_ref().is_some_and(|s| s.is_file()) {
+        let started = std::time::Instant::now();
         let mut chk = crate::checker::Checker::new(registry);
         chk.source = Some((file_str.clone(), source.clone()));
         chk.check(&program);
+        // worth remembering when it cost something: a small program leaves no file behind
+        // (`SOMA_CHECK_CACHE_MIN_MS`: that threshold, for a test of the cache itself)
+        let worth = std::env::var("SOMA_CHECK_CACHE_MIN_MS").ok().and_then(|v| v.parse::<u128>().ok()).unwrap_or(40);
+        if !chk.has_errors() && started.elapsed().as_millis() >= worth {
+            if let Some(s) = &stamp { super::check_cache::remember(s); }
+        }
         if chk.has_errors() {
             eprintln!("{} fails `soma check` — fix these before running it:", path.display());
             let mut in_error = false;
@@ -59,6 +80,10 @@ pub fn cmd_run(path: &PathBuf, args: &[String], use_jit: bool, signal_flag: Opti
             std::process::exit(1);
         }
     }
+    // (a program whose pass is on record: what else follows from the same
+    // inputs — which native library holds its handlers — is kept beside it)
+    if let Some(s) = &stamp { super::check_cache::passed(s); }
+    phase("checked");
     if let Some(hook) = FRESH_HOOK.lock().unwrap_or_else(|e| e.into_inner()).take() { hook(); }
 
     // a skeleton's private helper has no frame of its own: it runs under
@@ -287,6 +312,7 @@ fn run_single_cell(program: ast::Program, arg_values: Vec<interpreter::Value>, r
         (default_handler(&cell_name, &handler_params, arg_values.len()), arg_values)
     };
 
+    phase("prepared");
     let mut interp = interpreter::Interpreter::new(&program);
 
     // V1.1: --record flag turns on recording for *every* handler in the
@@ -363,6 +389,7 @@ fn run_single_cell(program: ast::Program, arg_values: Vec<interpreter::Value>, r
         }
     }
 
+    phase("interpreter ready");
     // Compile and load [native] handlers
     match interpreter::native_ffi::compile_and_load_natives_with_config(&program, &parallel_config) {
         Ok(natives) => {
@@ -375,6 +402,7 @@ fn run_single_cell(program: ast::Program, arg_values: Vec<interpreter::Value>, r
         }
     }
 
+    phase("native loaded");
     let actual_args = coerce_cli_args(&cell.node, &signal_name, actual_args);
 
     // stored data older than the program (an invariant added since, an
@@ -407,7 +435,10 @@ fn run_single_cell(program: ast::Program, arg_values: Vec<interpreter::Value>, r
         crate::interpreter::horde::prepare(&program);
         crate::interpreter::horde::recover(&program);
     }
+    phase("calling");
     let result = interp.call_signal(&cell_name, &signal_name, actual_args);
+    phase("returned");
+    interpreter::native_dyn_ffi::stats_report();
     crate::interpreter::horde::wait_all();
     // move the committed rows from the WAL into the database file before
     // exiting: left in the WAL, one damaged frame silently dropped every

@@ -794,12 +794,16 @@ fn check_expr(handler_name: &str, expr: &Expr, siblings: &NativeSiblings) -> Res
 pub fn int_division_warnings(program: &Program) -> Vec<(String, Span)> {
     load_int_handlers(program);
     let mut out = Vec::new();
+    let dynamic: Vec<(String, String)> = super::names::collect_cells(program).into_iter()
+        .flat_map(|c| crate::codegen::native_dyn::split_natives(c, program).1.into_iter().map(move |h| (c.name.clone(), h))).collect();
     for cell in super::names::collect_cells(program) {
         for section in &cell.sections {
             let Section::OnSignal(on) = &section.node else { continue };
             if !on.properties.iter().any(|p| p == "native") {
                 continue;
             }
+            // compiled over lists and maps, `/` is the interpreter's: 3.5, no slot typed Int
+            if dynamic.iter().any(|(c, h)| c == &cell.name && h == &on.signal_name) { continue; }
             let mut env: std::collections::HashMap<String, Num> = std::collections::HashMap::new();
             for p in &on.params {
                 env.insert(p.name.clone(), match &p.ty.node {

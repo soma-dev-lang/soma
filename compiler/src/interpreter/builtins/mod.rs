@@ -33,6 +33,24 @@ pub(crate) fn sort_descending(name: &str, order: Option<&Value>) -> Result<bool,
     }
 }
 
+/// The ordering of sort_by, over (key, item) pairs: stable, by key. Shared
+/// with native code, which computes the keys and asks for the order.
+pub(crate) fn sort_keyed(mut keyed: Vec<(Value, Value)>, desc: bool) -> Result<Value, RuntimeError> {
+    collection::sort_keys_ok("sort_by", &keyed.iter().map(|(k, _)| k).collect::<Vec<_>>())?;
+    // NaN stays last in "desc" too (reversing put it first)
+    let nan = |v: &Value| matches!(v, Value::Float(f) if f.is_nan());
+    keyed.sort_by(|a, b| {
+        match (nan(&a.0), nan(&b.0)) {
+            (true, false) => return std::cmp::Ordering::Greater,
+            (false, true) => return std::cmp::Ordering::Less,
+            _ => {}
+        }
+        let o = collection::compare_values(&a.0, &b.0);
+        if desc { o.reverse() } else { o }
+    });
+    Ok(Value::List(keyed.into_iter().map(|(_, v)| v).collect()))
+}
+
 pub fn call_builtin(interp: &mut super::Interpreter, name: &str, args: &[Value], cell_name: &str) -> Option<Result<Value, RuntimeError>> {
     // V1: track nondeterminism for [record] / replay divergence detection.
     // If a recorded handler calls now()/random()/..., we want to know.
@@ -287,19 +305,7 @@ pub fn call_lambda_builtin(interp: &mut super::Interpreter, name: &str, args: &[
                     Err(e) => return Some(Err(crate::interpreter::lambda_error(e))),
                 }
             }
-            if let Err(e) = collection::sort_keys_ok("sort_by", &keyed.iter().map(|(k, _)| k).collect::<Vec<_>>()) { return Some(Err(e)); }
-            // NaN stays last in "desc" too (reversing put it first)
-            let nan = |v: &Value| matches!(v, Value::Float(f) if f.is_nan());
-            keyed.sort_by(|a, b| {
-                match (nan(&a.0), nan(&b.0)) {
-                    (true, false) => return std::cmp::Ordering::Greater,
-                    (false, true) => return std::cmp::Ordering::Less,
-                    _ => {}
-                }
-                let o = collection::compare_values(&a.0, &b.0);
-                if desc { o.reverse() } else { o }
-            });
-            Some(Ok(Value::List(keyed.into_iter().map(|(_, v)| v).collect())))
+            Some(sort_keyed(keyed, desc))
         }
         "map" => {
             let mut result = Vec::with_capacity(list.len());

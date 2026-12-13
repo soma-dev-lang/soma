@@ -41,6 +41,10 @@ pub struct LoadedNative {
     pub sig: NativeSig,
     /// Raw function pointer — we'll transmute based on sig at call time
     pub fn_ptr: *const (),
+    /// The handler was compiled in the dynamic mode (lists, maps, strings:
+    /// codegen/native_dyn.rs): this entry is the one to call, `sig` and
+    /// `fn_ptr` are unused.
+    pub dynamic: Option<super::native_dyn_ffi::LoadedDyn>,
 }
 
 // Safety: we control the lifecycle — library stays alive, function is extern "C"
@@ -48,14 +52,14 @@ unsafe impl Send for LoadedNative {}
 unsafe impl Sync for LoadedNative {}
 
 /// Cache directory for compiled native dylibs
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     let dir = PathBuf::from(".soma_cache/native");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
 /// Hash the Rust source to use as cache key
-fn hash_source(source: &str) -> String {
+pub(crate) fn hash_source(source: &str) -> String {
     // Simple FNV-1a hash
     let mut h: u64 = 0xcbf29ce484222325;
     for b in source.bytes() {
@@ -66,7 +70,7 @@ fn hash_source(source: &str) -> String {
 }
 
 /// Shared library extension for the current platform
-fn dylib_ext() -> &'static str {
+pub(crate) fn dylib_ext() -> &'static str {
     if cfg!(target_os = "macos") {
         "dylib"
     } else if cfg!(target_os = "windows") {
@@ -98,13 +102,15 @@ pub fn compile_and_load_natives_with_config(
             continue;
         }
 
+        // the handlers of the dynamic mode (lists, maps, strings) are built apart
+        let dynamic = super::native_dyn_ffi::dynamic_handlers(&cell.node, program);
         // Collect native handlers in this cell
         let mut native_handlers: Vec<NativeHandler> = Vec::new();
         let mut native_names = NativeSiblings::new();
 
         for section in &cell.node.sections {
             if let Section::OnSignal(ref on) = section.node {
-                if on.properties.contains(&"native".to_string()) {
+                if on.properties.contains(&"native".to_string()) && !dynamic.contains(&on.signal_name) {
                     // Reject obsolete representation-choice flags. `Int` is a
                     // promise about behavior, not a choice between i64 and
                     // BigInt. The compiler picks the representation; the user
@@ -223,8 +229,19 @@ pub fn compile_and_load_natives_with_config(
                 lib: Some(std::sync::Arc::new(lib_copy)),
                 sig,
                 fn_ptr,
+                dynamic: None,
             });
         }
+    }
+
+    // the dynamic mode: one entry per handler, called through `dynamic`
+    for (key, entry) in super::native_dyn_ffi::compile_and_load(program)? {
+        result.insert(key.clone(), LoadedNative {
+            lib: None,
+            sig: NativeSig { fn_name: String::new(), handler: key.1.clone(), param_types: Vec::new(), return_type: NativeType::Int, uses_shared_args: false, int_rational_return: false },
+            fn_ptr: std::ptr::null(),
+            dynamic: Some(entry),
+        });
     }
 
     Ok(result)
@@ -234,7 +251,7 @@ pub fn compile_and_load_natives_with_config(
 /// Returns the result as a Value.
 /// Load a dylib and check its `_soma_build_id()` stamp against the hash
 /// of the source we expect it to have been built from.
-fn open_verified(dylib_path: &std::path::Path, source_hash: &str) -> Result<libloading::Library, String> {
+pub(crate) fn open_verified(dylib_path: &std::path::Path, source_hash: &str) -> Result<libloading::Library, String> {
     let lib = unsafe {
         libloading::Library::new(dylib_path)
             .map_err(|e| format!("failed to load native library: {}", e))?
@@ -254,7 +271,7 @@ fn open_verified(dylib_path: &std::path::Path, source_hash: &str) -> Result<libl
 
 /// Exclusive, blocking, cross-process lock on the native build directory.
 /// Released when the returned file is dropped.
-fn acquire_build_lock(cache: &std::path::Path) -> Result<std::fs::File, String> {
+pub(crate) fn acquire_build_lock(cache: &std::path::Path) -> Result<std::fs::File, String> {
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -267,7 +284,7 @@ fn acquire_build_lock(cache: &std::path::Path) -> Result<std::fs::File, String> 
 
 /// Compile `rust_source` in the shared cargo project and publish the
 /// dylib at `dylib_path`. Caller must hold the build lock.
-fn build_dylib(
+pub(crate) fn build_dylib(
     cell_name: &str,
     n_handlers: usize,
     rust_source: &str,

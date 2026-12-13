@@ -1,6 +1,7 @@
 pub mod embed;
 pub mod tools;
 pub mod run;
+pub mod check_cache;
 pub mod serve;
 pub mod check;
 pub mod fix;

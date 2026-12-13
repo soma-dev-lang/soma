@@ -33,7 +33,7 @@ below is current for the binary named in https://soma-lang.dev/version.json.
 
 ## Pick Soma when / skip it when
 
-Current release: 6.1.0 (`soma verify app.cell --lean=Proof.lean`: the proof of the state machines as a Lean 4 file, checked by Lean's kernel and replayed without Soma) — 6.0: (the law says a whole rule: `initially`, `effect` with `old()`, `define`; `soma law --prove` proves an `always` on the law alone, held on the code by derived controls) — 5.3.1: (twelve defects of the tools met on a second field project) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
+Current release: 7.0.0 (`[native]` on a pure handler over lists, maps and strings compiles it to Rust with the handlers it calls; the answer stays the interpreter's) — 6.1: (`soma verify app.cell --lean=Proof.lean`: the proof of the state machines as a Lean 4 file, checked by Lean's kernel and replayed without Soma) — 6.0: (the law says a whole rule: `initially`, `effect` with `old()`, `define`; `soma law --prove` proves an `always` on the law alone, held on the code by derived controls) — 5.3.1: (twelve defects of the tools met on a second field project) — 5.3: (a sum in the law: `always a: taken(a) + granted(a) == applied(a)`; a test reads a state of the law; `soma verify --rules` proves an `always` with Dafny — a prototype) — 5.2: (the architect: `skeleton Cell.signal --cascade`, `next --for chair --wave`, `next --claim`, `r.rule`) — 5.1: (an agent in a role: `soma --role chair next`, verdict first and `next:` last, `soma review`, `soma docs roles`) — 5.0: (modules: a module is a law — `uses`, `export`, `skeleton X of Law`, `soma docs modules`) — 4.1: (the graph of the laws, `soma law --graph`; a freeze law by law; `realizes "ID"`; `mock h for (…)`; `soma check --target native`) — 4.0: a verdict says what it did NOT judge; `soma next` can say "this is the owner's"; one law at a time, `--law` — 3.6.3: a brief with a budget, `soma verify --properties` — 3.6.2: what a skeleton does not state (`soma doctor --program`; `soma init --law`) — 3.6.1: a skeleton under a law runs before any body — 3.6: a rule is exposed to refutation (`soma refute`, `soma attack`); after 3.5's formal law and derived guards, 3.4's method (`soma next`, `soma fill`), 3.3's
 law, 3.2's nominal types and 3.1's skeleton first. What each release changed: `soma docs releases`.
 
 Pick it when the task has a lifecycle or a limit that must hold: payments,
@@ -42,7 +42,7 @@ you want to hand back evidence (`soma verify` output) instead of "I believe
 this is correct". Also for a small self-contained HTTP service: one file,
 no framework, storage and tests included.
 Skip it when you need a large ecosystem, a mature package set, or raw
-interpreter speed outside numeric `[native]` handlers. Soma is
+interpreter speed outside `[native]` handlers. Soma is
 experimental: a rule between two cells' machines is proven only when soma.toml states it.
 
 ## The agent loop
@@ -734,15 +734,15 @@ re-run on YOUR toolchain: `soma test .soma_env/packages/matrix/matrix.cell`.
 ## Performance
 
 The interpreter is the reference semantics (a 20k-row CSV aggregation runs in
-~0.3 s). Annotate a hot numeric handler `on f(n: Int) [native] { … }` for
-Rust codegen: Int / Float / Bool / String parameters and locals, arithmetic,
-`if` / `while` / `for i in range(a, b)`, buffers, hashmaps and string
-builders — no lists, maps, slots, `try`, `match` or interpolation. A native
-compile failure aborts the run (no silent fall-back). `tools/diff_fuzz.py`
-compares the two backends on generated arithmetic; the differences that
-remain (the type of `/` inside an expression) are listed with the
-vocabulary, limits and costs in `soma docs native`
-(https://soma-lang.dev/llms-native.txt).
+~0.3 s). Annotate a hot handler `[native]` for Rust codegen. A numeric one
+(`on f(n: Int) [native] { … }`): Int / Float / Bool / String parameters and
+locals, arithmetic, `if` / `while` / `for i in range(a, b)`, buffers, hashmaps
+and string builders. Since 7.0 a pure one over lists, maps and strings too,
+with the handlers it calls: no slot, `try`, `emit` or `require`; what the
+compiled code does not carry is computed by the interpreter, so the answer is
+the interpreter's. A native compile failure aborts the run. The vocabulary,
+limits and costs of both modes, and the type of `/` in the numeric one:
+`soma docs native` (https://soma-lang.dev/llms-native.txt).
 
 ## Learn from working code
 

@@ -102,7 +102,7 @@ The mason does not sign the plans. [Roles](/guide/roles): five of them, and what
 
 **Now hand it to your agent.** The project is ready for one: `soma init` wrote an `AGENTS.md` block, a small skill, and a hook that checks every edit and hands the errors back without being asked. Open the folder in Claude Code (the hook is its own; any agent that reads `AGENTS.md` gets the block) and ask for a feature. Then read `soma skeleton app.cell` — the structure, not the code.
 
-The current release is **Soma 6.1.0** ([release notes](/changelog/6.1.0)) — a proof someone else checks: `soma verify --lean` writes the state machines' proof as a Lean 4 file, [replayed without Soma](/lean). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
+The current release is **Soma 7.0.0** ([release notes](/changelog/7.0.0)) — `[native]` beyond numbers: a pure handler over lists, maps and strings is compiled to Rust with the handlers it calls, and its answer stays the interpreter's; 6.1 added `soma verify --lean`, the state machines' proof as a Lean 4 file [replayed without Soma](/lean). Soma is experimental, and says where: [what is proven and what is not](#what-is-proven-what-is-not), [status](/status).
 
 <style>
 .feat{display:block;margin:1.8rem 0 .4rem;border:1px solid var(--accent);border-radius:12px;padding:1.2rem 1.3rem;background:var(--panel);color:var(--fg)}

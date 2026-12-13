@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.0.0 — 2026-12-13
+
+`[native]` beyond numbers. A `[native]` handler was a numeric kernel: machine integers, buffers, no list, no map. From 7.0 a pure handler over lists, maps, records and strings is compiled to Rust as it is written, with every handler of the cell it calls — and its answer is still the interpreter's. No program accepted by 6.1.0 is refused; a `[native]` handler over collections that `soma check` refused is now compiled.
+
+- **The dynamic native mode** (`compiler/src/codegen/native_dyn.rs`). The compiled code keeps the language's values and carries the plain cases: locals, control flow, calls between handlers, indexing, fields, `with` / `push` in place, `contains`, `split`, `slice`, `join`, `sort_by`, lambdas given to `map` / `filter` / `find` / `any` / `all` / `count`, records and struct variants. In any other case it asks the interpreter for that one operation, or stops and the handler runs again interpreted from the same arguments — what is compiled is pure (no slot, state, `emit`, `require`, `try`), so running it again changes nothing. An error is always the interpreter's error, with its words.
+- **What it knows by type**: a local that only ever holds an Int (a literal, a length, `ord`, `+ - * %` of such names, the variable of a `range`, an `Int` parameter) is a machine integer; past 64 bits the interpreter computes. A long text read by position (`text[i]`, `slice`, `len`) answers in constant time, Unicode included; `for c in split(text, "")` walks the characters without the list; `sort_by` on Int keys or lists of Ints, `sum` of Ints, `to_float` / `to_int` of numbers and a field of a struct variant are decided by the compiled code.
+- **`soma check` says why**: a `[native]` handler neither mode takes is refused with the first construct met and the path of calls to it.
+- **`soma run` starts sooner**: a check that took more than a moment and passed is remembered beside the program for exactly these sources and this binary, with the library that holds the compiled handlers (`.soma_cache/check/`); `SOMA_NO_CHECK_CACHE=1` checks every time.
+- **The interpreter** is lighter on the path of a signal under a law: the facts of a memory slot are read once, simple arguments are not copied for the contract, a compiled regex is shared instead of rebuilt per call.
+- `SOMA_NATIVE_STATS=1` (per handler: calls, time, calls left to the interpreter, what was asked of it), `SOMA_NATIVE_CHECK=1` (each call both ways, a difference reported), `SOMA_PHASES=1`.
+- The vocabulary, limits and costs: `soma docs native` ([llms-native.txt](https://soma-lang.dev/llms-native.txt)).
+
+What this does not do: it does not reach Rust. On a 5,000-line text-analysis program (142 handlers behind one `[native]` entry, 597 source files in) the interpreter takes 23.4 s, the compiled handlers 0.95 s, the same analysis written in Rust 0.14 s — about seven times. Records stay dynamic maps and values are reference-counted; a backend that gives a record a struct is not written. `match` on a variant, `try`, memory slots and signals of the face are not compiled: a handler that needs them stays interpreted and calls a `[native]` one for the pure part.
+
+Validation: 1,356 Rust tests (6 on the dynamic mode: each compiled answer against the interpreter's, a numeric kernel with a mistake still refused, long texts read in turn, the remembered check that does not outlive a change), 118 CLI checks, 327 corpus programs, 1,280 numeric comparisons; of the 2,727 `.cell` files of the repository, 2,726 give the same verdict of `soma check` as with 6.1.0 and one is now accepted — the example of a refused `[native]` handler on the page of E0038, a list filled in a loop, which 7.0 compiles (the page shows another).
+
 ## 6.1.0 — 2026-12-12
 
 A proof someone else checks. `soma verify app.cell --lean` writes what `soma verify` says of the program's state machines as one Lean 4 file, and Lean's kernel checks it; `--lean=Proof.lean` keeps the file, which anyone replays with `lean Proof.lean` and no Soma. No change of language; ordinary `soma verify` is unchanged and needs no Lean.

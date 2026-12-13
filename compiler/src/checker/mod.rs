@@ -521,6 +521,10 @@ impl CheckWarning {
 /// Top-level checker that runs all verification passes.
 /// Uses the Registry for data-driven property checking.
 pub struct Checker<'a> {
+    /// The program under check, for the one rule that reads past its cell:
+    /// which `[native]` handlers the dynamic mode compiles (it follows
+    /// their calls and reads the program's variants).
+    native_program: Option<Program>,
     /// (file name, source text) — lets reports point at file:line:col.
     pub source: Option<(String, String)>,
     /// how deep in interiors the cell being checked is
@@ -576,6 +580,7 @@ impl<'a> Checker<'a> {
             interior_depth: 0,
             registry,
             manifest: None,
+            native_program: None,
             errors: Vec::new(),
             warnings: Vec::new(),
             all_handlers: Default::default(),
@@ -588,6 +593,9 @@ impl<'a> Checker<'a> {
     }
 
     pub fn check(&mut self, program: &Program) {
+        if program.cells.iter().any(|c| c.node.sections.iter().any(|s| matches!(&s.node, Section::OnSignal(h) if h.properties.iter().any(|p| p == "native")))) {
+            self.native_program = Some(program.clone());
+        }
         // once per program, not per cell: a checker rule naming a predicate
         // nothing implements is refused before it silently holds everywhere
         self.validate_checker_predicates();
@@ -2839,6 +2847,17 @@ impl<'a> Checker<'a> {
             _ => None,
         }).collect();
         if natives.is_empty() { return; }
+        // a handler over lists, maps and strings is compiled in the dynamic
+        // mode (codegen/native_dyn.rs), with the handlers it calls: the
+        // numeric vocabulary below is not asked of it
+        let natives: Vec<&OnSection> = match &self.native_program {
+            Some(program) => {
+                let (numeric, _) = crate::codegen::native_dyn::split_natives(cell, program);
+                natives.into_iter().filter(|h| numeric.contains(&h.signal_name)).collect()
+            }
+            None => natives,
+        };
+        if natives.is_empty() { return; }
         let siblings: native::NativeSiblings = natives.iter().map(|h| h.signal_name.clone()).collect();
         let errors_before = self.errors.len();
         // (`f` and `f_fast` no longer collide: generated names derived from a
@@ -2851,9 +2870,13 @@ impl<'a> Checker<'a> {
                     Section::OnSignal(x) if x.signal_name == h.signal_name => Some(s.span),
                     _ => None,
                 }).unwrap_or(Span { start: 0, end: 0 });
+                // why the dynamic mode (lists, maps, strings) left it here
+                let dynamic_reason = self.native_program.as_ref()
+                    .and_then(|p| crate::codegen::native_dyn::accepts(cell, p, &h.signal_name).err())
+                    .map(|why| format!(" [as a handler over lists, maps and strings it is not compiled either: it {}]", why)).unwrap_or_default();
                 self.errors.push(CheckError::Static {
                     kind: "native_vocabulary",
-                    message: format!("handler '{}' is marked [native] but {} — the native vocabulary is numbers, buffer/hashmap/strbuf primitives and sibling [native] handlers (see `soma docs native`); drop [native] or move the rest out", h.signal_name, e.reason),
+                    message: format!("handler '{}' is marked [native] but {}{dynamic_reason} — the native vocabulary is numbers, buffer/hashmap/strbuf primitives and sibling [native] handlers (see `soma docs native`); drop [native] or move the rest out", h.signal_name, e.reason),
                     span,
                 });
             }
