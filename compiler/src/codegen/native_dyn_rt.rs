@@ -107,15 +107,180 @@ pub enum V {
     /// a host value this code only carries (a variant, an Int past 64 bits):
     /// its encoded form, tag included
     X(Rc<Vec<u8>>),
+    /// a variant with named fields: its values, each at its place. What it
+    /// is to the host is unchanged (`enc` writes what `X` carried); here
+    /// only a field is read. Anything else about it is the interpreter's.
+    R(Rc<Rv>),
+}
+
+/// The type, the variant and the field names of a variant with named
+/// fields: `bytes` is how the host writes them (tag 9, type, variant, 2).
+pub struct Head { bytes: Vec<u8>, names: Vec<Rc<String>> }
+pub struct Rv { pub head: Rc<Head>, pub vals: Vec<V> }
+
+thread_local! {
+    /// the heads of the variants the host sent, shared by all of a kind
+    static HEADS: RefCell<Vec<Rc<Head>>> = RefCell::new(Vec::new());
+}
+
+/// The head of the variant `variant` of `ty` with these field names.
+pub fn head_of(ty: &str, variant: &str, names: &[&str]) -> Rc<Head> {
+    let mut bytes = Vec::with_capacity(16 + ty.len() + variant.len());
+    bytes.push(9);
+    put_str(&mut bytes, ty);
+    put_str(&mut bytes, variant);
+    bytes.push(2);
+    Rc::new(Head { bytes, names: names.iter().map(|n| Rc::new(n.to_string())).collect() })
+}
+
+/// A variant built here: its values in the order of the head's names.
+#[inline]
+pub fn variant_r(head: &Rc<Head>, vals: Vec<V>) -> V { V::R(Rc::new(Rv { head: head.clone(), vals })) }
+
+impl Rv {
+    #[inline]
+    fn at(&self, name: &str) -> Option<&V> {
+        for (i, n) in self.head.names.iter().enumerate() {
+            if same(n.as_bytes(), name.as_bytes()) { return Some(&self.vals[i]); }
+        }
+        None
+    }
 }
 
 // ── Maps: insertion order, as the interpreter's IndexMap ─────────────
 
-#[derive(Clone, Default)]
+/// A map: its keys, shared by the maps built alike, and its own values,
+/// each at the place of its key. A record built at one place of the
+/// program a thousand times holds its key names once.
+#[derive(Clone)]
 pub struct Mp {
-    pub e: Vec<(Rc<String>, V)>,
-    /// open addressing over `e` (entry index + 1), kept only past 12 entries
+    k: Rc<Keys>,
+    pub v: Vec<V>,
+}
+impl Default for Mp { fn default() -> Mp { Mp::with_capacity(0) } }
+
+/// The keys of a map, in insertion order.
+pub struct Keys {
+    names: Vec<Rc<String>>,
+    /// open addressing over `names` (index + 1), kept only past 12 keys
     ix: Vec<u32>,
+    /// the keys of a map written with constant keys (`map("a", x, "b", y)`),
+    /// or of one that grew from it by a key: the keys it leads to are kept
+    /// in `next`, so `with(record, "c", z)` finds them instead of building them
+    rec: bool,
+    /// every key is one of the program's string constants: a constant that
+    /// is not one of them by identity is not one of them at all (the
+    /// constants are held once each), so a field these keys do not have is
+    /// known absent without comparing a text
+    consts: bool,
+    /// the keys of a record these grew from, key after key (0: none): they
+    /// begin with its keys, in its order
+    base: usize,
+    next: RefCell<Vec<(Rc<String>, Rc<Keys>)>>,
+}
+
+thread_local! {
+    /// where the program's string constants are held
+    static CONSTS: RefCell<std::collections::HashSet<usize>> = RefCell::new(std::collections::HashSet::new());
+}
+/// The constants of the program, as `make_cx` builds them.
+pub fn note_consts(k: &[V]) {
+    CONSTS.with(|c| { let mut c = c.borrow_mut(); for v in k { if let V::S(s) = v { c.insert(Rc::as_ptr(s) as usize); } } });
+}
+fn is_const(k: &Rc<String>) -> bool { CONSTS.with(|c| c.borrow().contains(&(Rc::as_ptr(k) as usize))) }
+
+thread_local! {
+    static NO_KEYS: Rc<Keys> = Rc::new(Keys { names: Vec::new(), ix: Vec::new(), rec: false, consts: false, base: 0, next: RefCell::new(Vec::new()) });
+}
+
+fn index_names(names: &[Rc<String>]) -> Vec<u32> {
+    if names.len() <= 12 { return Vec::new(); }
+    let cap = (names.len() * 2).next_power_of_two().max(32);
+    let mut ix = vec![0u32; cap];
+    for (i, n) in names.iter().enumerate() {
+        let mut p = (hash_str(n) as usize) & (cap - 1);
+        while ix[p] != 0 { p = (p + 1) & (cap - 1); }
+        ix[p] = i as u32 + 1;
+    }
+    ix
+}
+
+impl Keys {
+    fn of(names: Vec<Rc<String>>, rec: bool) -> Rc<Keys> {
+        let ix = index_names(&names);
+        Rc::new(Keys { names, ix, rec, consts: false, base: 0, next: RefCell::new(Vec::new()) })
+    }
+    #[inline]
+    fn find(&self, k: &str) -> Option<usize> {
+        if self.ix.is_empty() {
+            for (i, key) in self.names.iter().enumerate() {
+                if same(key.as_bytes(), k.as_bytes()) { return Some(i); }
+            }
+            return None;
+        }
+        let cap = self.ix.len();
+        let mut p = (hash_str(k) as usize) & (cap - 1);
+        loop {
+            let slot = self.ix[p];
+            if slot == 0 { return None; }
+            let i = slot as usize - 1;
+            if self.names[i].as_str() == k { return Some(i); }
+            p = (p + 1) & (cap - 1);
+        }
+    }
+    /// One more key, on keys no other map holds.
+    fn push(&mut self, k: Rc<String>) {
+        self.consts = false;
+        self.names.push(k);
+        if self.names.len() > 12 {
+            if self.ix.is_empty() || self.names.len() * 2 > self.ix.len() { self.ix = index_names(&self.names); } else {
+                let cap = self.ix.len();
+                let i = self.names.len() - 1;
+                let mut p = (hash_str(&self.names[i]) as usize) & (cap - 1);
+                while self.ix[p] != 0 { p = (p + 1) & (cap - 1); }
+                self.ix[p] = i as u32 + 1;
+            }
+        }
+    }
+    /// These keys and one more: the ones a record already led to, or new ones.
+    fn step(&self, k: &Rc<String>) -> Rc<Keys> {
+        if self.rec {
+            for (name, to) in self.next.borrow().iter() {
+                if Rc::ptr_eq(name, k) || same(name.as_bytes(), k.as_bytes()) { return to.clone(); }
+            }
+        }
+        let mut names = Vec::with_capacity((self.names.len() + 1).max(4));
+        names.extend(self.names.iter().cloned());
+        names.push(k.clone());
+        let keep = self.rec && names.len() <= 24 && self.next.borrow().len() < 8;
+        let consts = self.consts && is_const(k);
+        let ix = index_names(&names);
+        let base = if self.base != 0 { self.base } else if self.rec { self as *const Keys as usize } else { 0 };
+        let to = Rc::new(Keys { names, ix, rec: keep, consts, base, next: RefCell::new(Vec::new()) });
+        if keep { self.next.borrow_mut().push((k.clone(), to.clone())); }
+        to
+    }
+}
+
+/// A constant list of constants: the places of its members in the table.
+#[inline(never)]
+pub fn k_list(k: &[V], at: &[u32]) -> V {
+    V::L(Rc::new(at.iter().map(|i| k[*i as usize].clone()).collect()))
+}
+
+/// The keys of a record the program writes, by their places in the table.
+#[inline(never)]
+pub fn k_shape(k: &[V], at: &[u32]) -> Rc<Keys> {
+    let ks: Vec<&V> = at.iter().map(|i| &k[*i as usize]).collect();
+    shape_of(&ks)
+}
+
+/// The keys of a map written with these constant keys (once per place).
+pub fn shape_of(names: &[&V]) -> Rc<Keys> {
+    let names: Vec<Rc<String>> = names.iter().map(|n| kr(n)).collect();
+    let consts = names.iter().all(is_const);
+    let ix = index_names(&names);
+    Rc::new(Keys { names, ix, rec: true, consts, base: 0, next: RefCell::new(Vec::new()) })
 }
 
 /// Two short texts, compared where they are (field names are a few bytes:
@@ -140,46 +305,27 @@ fn hash_str(s: &str) -> u64 {
 }
 
 impl Mp {
-    pub fn with_capacity(n: usize) -> Mp { Mp { e: Vec::with_capacity(n), ix: Vec::new() } }
+    pub fn with_capacity(n: usize) -> Mp { Mp { k: NO_KEYS.with(|k| k.clone()), v: Vec::with_capacity(n) } }
+    /// Keys and values side by side (no key twice).
+    pub fn from_parts(names: Vec<Rc<String>>, v: Vec<V>) -> Mp { Mp { k: Keys::of(names, false), v } }
     #[inline]
-    pub fn len(&self) -> usize { self.e.len() }
-    fn rebuild(&mut self) {
-        self.ix.clear();
-        if self.e.len() <= 12 { return; }
-        let cap = (self.e.len() * 2).next_power_of_two().max(32);
-        self.ix.resize(cap, 0);
-        for i in 0..self.e.len() {
-            let mut p = (hash_str(&self.e[i].0) as usize) & (cap - 1);
-            while self.ix[p] != 0 { p = (p + 1) & (cap - 1); }
-            self.ix[p] = i as u32 + 1;
-        }
-    }
+    pub fn len(&self) -> usize { self.v.len() }
     #[inline]
-    pub fn find(&self, k: &str) -> Option<usize> {
-        if self.ix.is_empty() {
-            for (i, (key, _)) in self.e.iter().enumerate() {
-                if same(key.as_bytes(), k.as_bytes()) { return Some(i); }
-            }
-            return None;
-        }
-        let cap = self.ix.len();
-        let mut p = (hash_str(k) as usize) & (cap - 1);
-        loop {
-            let slot = self.ix[p];
-            if slot == 0 { return None; }
-            let i = slot as usize - 1;
-            if self.e[i].0.as_str() == k { return Some(i); }
-            p = (p + 1) & (cap - 1);
-        }
-    }
+    pub fn entries(&self) -> impl Iterator<Item = (&Rc<String>, &V)> { self.k.names.iter().zip(self.v.iter()) }
     #[inline]
-    pub fn get(&self, k: &str) -> Option<&V> { self.find(k).map(|i| &self.e[i].1) }
+    pub fn key_at(&self, i: usize) -> Option<&Rc<String>> { self.k.names.get(i) }
+    #[inline]
+    pub fn find(&self, k: &str) -> Option<usize> { self.k.find(k) }
+    #[inline]
+    pub fn get(&self, k: &str) -> Option<&V> { self.find(k).map(|i| &self.v[i]) }
     /// A key that is one of the program's constants is usually the very
     /// string the map was built with: identity first, text after.
     #[inline]
     pub fn get_rc(&self, k: &Rc<String>) -> Option<&V> {
-        if self.ix.is_empty() {
-            for (key, v) in self.e.iter() { if Rc::ptr_eq(key, k) { return Some(v); } }
+        if self.k.ix.is_empty() {
+            for (i, key) in self.k.names.iter().enumerate() { if Rc::ptr_eq(key, k) { return Some(&self.v[i]); } }
+            // (asked with a constant, of keys that are all constants)
+            if self.k.consts { return None; }
         }
         self.get(k.as_str())
     }
@@ -187,26 +333,22 @@ impl Mp {
     pub fn has(&self, k: &str) -> bool { self.find(k).is_some() }
     pub fn insert(&mut self, k: Rc<String>, v: V) {
         match self.find(&k) {
-            Some(i) => self.e[i].1 = v,
+            Some(i) => self.v[i] = v,
             None => {
-                self.e.push((k, v));
-                if self.e.len() > 12 {
-                    if self.ix.is_empty() || self.e.len() * 2 > self.ix.len() { self.rebuild(); } else {
-                        let cap = self.ix.len();
-                        let i = self.e.len() - 1;
-                        let mut p = (hash_str(&self.e[i].0) as usize) & (cap - 1);
-                        while self.ix[p] != 0 { p = (p + 1) & (cap - 1); }
-                        self.ix[p] = i as u32 + 1;
-                    }
+                match Rc::get_mut(&mut self.k) {
+                    Some(keys) => keys.push(k),
+                    None => { let to = self.k.step(&k); self.k = to; }
                 }
+                self.v.push(v);
             }
         }
     }
     /// shift_remove: the order of the others is kept
     pub fn remove(&mut self, k: &str) {
         if let Some(i) = self.find(k) {
-            self.e.remove(i);
-            self.rebuild();
+            let names: Vec<Rc<String>> = self.k.names.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, n)| n.clone()).collect();
+            self.k = Keys::of(names, false);
+            self.v.remove(i);
         }
     }
 }
@@ -227,6 +369,14 @@ pub struct Cx {
     pub l: Vec<V>,
     /// for those of strings only: the table `contains` asks
     pub sets: Vec<Option<Members>>,
+    /// the variants with named fields the program builds
+    pub heads: Vec<Rc<Head>>,
+    /// the keys of the maps it writes with constant keys
+    pub shapes: Vec<Rc<Keys>>,
+    /// one place per field reading without a known place: where its key
+    /// was the last time (the key there is checked, so a wrong place costs
+    /// a search, never an answer)
+    pub ic: Vec<Cell<u32>>,
 }
 
 pub struct Depth<'a>(&'a Cx);
@@ -269,10 +419,15 @@ pub fn enc(v: &V, out: &mut Vec<u8>) {
         V::L(xs) => { out.push(6); put_u32(out, xs.len()); for x in xs.iter() { enc(x, out); } }
         V::M(m) => {
             out.push(7);
-            put_u32(out, m.e.len());
-            for (k, x) in m.e.iter() { put_u32(out, k.len()); out.extend_from_slice(k.as_bytes()); enc(x, out); }
+            put_u32(out, m.len());
+            for (k, x) in m.entries() { put_u32(out, k.len()); out.extend_from_slice(k.as_bytes()); enc(x, out); }
         }
         V::X(raw) => out.extend_from_slice(raw),
+        V::R(r) => {
+            out.extend_from_slice(&r.head.bytes);
+            put_u32(out, r.vals.len());
+            for (n, x) in r.head.names.iter().zip(r.vals.iter()) { put_str(out, n); enc(x, out); }
+        }
     }
 }
 
@@ -328,16 +483,50 @@ pub fn dec(b: &[u8], p: &mut usize) -> V {
         7 => {
             *p += 1;
             let n = get_u32(b, p);
-            let mut m = Mp::with_capacity(n);
+            let mut names = Vec::with_capacity(n);
+            let mut vals = Vec::with_capacity(n);
             for _ in 0..n {
                 let kn = get_u32(b, p);
                 let k = unsafe { std::str::from_utf8_unchecked(&b[*p..*p + kn]) }.to_string();
                 *p += kn;
-                let v = dec(b, p);
-                m.e.push((Rc::new(k), v));
+                vals.push(dec(b, p));
+                names.push(Rc::new(k));
             }
-            m.rebuild();
+            let m = Mp::from_parts(names, vals);
             V::M(Rc::new(m))
+        }
+        9 => {
+            let start = *p;
+            let mut q = start + 1;
+            skip_str(b, &mut q);
+            skip_str(b, &mut q);
+            if b[q] != 2 {
+                // a variant without names: carried
+                skip(b, p);
+                return V::X(Rc::new(b[start..*p].to_vec()));
+            }
+            q += 1;
+            let prefix = &b[start..q];
+            let n = get_u32(b, &mut q);
+            let mut names: Vec<&[u8]> = Vec::with_capacity(n);
+            let mut vals = Vec::with_capacity(n);
+            for _ in 0..n {
+                let kn = get_u32(b, &mut q);
+                names.push(&b[q..q + kn]);
+                q += kn;
+                vals.push(dec(b, &mut q));
+            }
+            *p = q;
+            let head = HEADS.with(|h| {
+                let mut h = h.borrow_mut();
+                if let Some(found) = h.iter().find(|x| x.bytes == prefix && x.names.len() == n && x.names.iter().zip(names.iter()).all(|(a, b)| a.as_bytes() == *b)) {
+                    return found.clone();
+                }
+                let head = Rc::new(Head { bytes: prefix.to_vec(), names: names.iter().map(|n| Rc::new(unsafe { std::str::from_utf8_unchecked(n) }.to_string())).collect() });
+                if h.len() < 64 { h.push(head.clone()); }
+                head
+            });
+            V::R(Rc::new(Rv { head, vals }))
         }
         _ => {
             let start = *p;
@@ -450,6 +639,67 @@ fn ch(b: u8) -> V { ASCII.with(|t| t[b as usize].clone()) }
 #[inline(always)]
 pub fn as_i(v: &V) -> i64 { match v { V::I(n) => *n, _ => bail() } }
 #[inline(always)]
+pub fn as_f(v: &V) -> f64 { match v { V::F(x) => *x, _ => bail() } }
+/// `xs[i]`, an Int by the types of the program: read where it lies. Any
+/// other case (an index from the end, an element that is not an Int, a
+/// target that is not a list) is `index`'s, then checked.
+#[inline(always)]
+pub fn idx_i(t: &V, i: i64) -> i64 {
+    if let V::L(xs) = t {
+        if let Some(V::I(n)) = xs.get(i as usize) { if i >= 0 { return *n; } }
+    }
+    as_i(&index(t, &V::I(i)))
+}
+#[inline(always)]
+pub fn idx_f(t: &V, i: i64) -> f64 {
+    if let V::L(xs) = t {
+        if let Some(V::F(x)) = xs.get(i as usize) { if i >= 0 { return *x; } }
+    }
+    as_f(&index(t, &V::I(i)))
+}
+/// `t.k`, where the types say the key `k` is the `at`-th of the map: the
+/// value there when the key there is `k`, else as `field_ref` finds it.
+#[inline(always)]
+pub fn field_at<'a>(t: &'a V, at: usize, k: &V) -> Bw<'a> {
+    match (t, k) {
+        (V::M(m), V::S(krc)) => {
+            if let Some(key) = m.key_at(at) {
+                if Rc::ptr_eq(key, krc) { return Bw::R(&m.v[at]); }
+            }
+        }
+        (V::R(r), V::S(krc)) => {
+            if let Some(n) = r.head.names.get(at) {
+                if same(n.as_bytes(), krc.as_bytes()) { return Bw::R(&r.vals[at]); }
+            }
+        }
+        _ => {}
+    }
+    field_ref(t, k)
+}
+/// `t.k`, where the types say `t` is a record of the keys `keys`: one
+/// written with those very keys has its `at`-th value there.
+#[inline(always)]
+pub fn field_shape<'a>(t: &'a V, at: usize, keys: &Rc<Keys>, k: &V) -> Bw<'a> {
+    if let V::M(m) = t {
+        // (those very keys, or keys that grew from them: `with(token, "raw", r)`)
+        if Rc::ptr_eq(&m.k, keys) || m.k.base == Rc::as_ptr(keys) as usize {
+            if let Some(v) = m.v.get(at) { return Bw::R(v); }
+        }
+    }
+    field_at(t, at, k)
+}
+/// `t.k`, where the types say `t` is the variant of head `head`: a value
+/// made here holds that very head, and its `at`-th field is the one asked.
+#[inline(always)]
+pub fn field_var<'a>(t: &'a V, at: usize, head: &Rc<Head>, k: &V) -> Bw<'a> {
+    if let V::R(r) = t {
+        if Rc::ptr_eq(&r.head, head) {
+            if let Some(v) = r.vals.get(at) { return Bw::R(v); }
+        }
+    }
+    field_at(t, at, k)
+}
+#[inline(always)]
 pub fn ck_add(a: i64, b: i64) -> i64 { match a.checked_add(b) { Some(n) => n, None => bail() } }
 #[inline(always)]
 pub fn ck_sub(a: i64, b: i64) -> i64 { match a.checked_sub(b) { Some(n) => n, None => bail() } }
@@ -463,37 +713,91 @@ pub fn ord_i(a: &V) -> i64 { as_i(&b_ord(a)) }
 pub fn ck_rem(a: i64, b: i64) -> i64 { as_i(&rem(&V::I(a), &V::I(b))) }
 
 /// The characters of a text, one by one (`for c in split(text, "")`).
-pub struct ChIt { s: Rc<String>, at: usize }
+pub struct ChIt {
+    s: Rc<String>, at: usize,
+    /// the one-character ASCII strings, held for the loop
+    ascii: Rc<Vec<V>>,
+    /// the string of the last character past ASCII: written again for
+    /// the next one when the loop's body kept no copy of it
+    spare: Option<Rc<String>>,
+    cur: V,
+}
 impl Iterator for ChIt {
     type Item = V;
     #[inline]
     fn next(&mut self) -> Option<V> {
         let b = *self.s.as_bytes().get(self.at)?;
-        if b < 128 { self.at += 1; return Some(ch(b)); }
+        if b < 128 { self.at += 1; return Some(self.ascii[b as usize].clone()); }
         let c = self.s[self.at..].chars().next()?;
         self.at += c.len_utf8();
-        Some(vs(c.to_string()))
+        if let Some(sp) = self.spare.as_mut() {
+            if let Some(text) = Rc::get_mut(sp) {
+                text.clear();
+                text.push(c);
+                return Some(V::S(sp.clone()));
+            }
+        }
+        let fresh = Rc::new(c.to_string());
+        self.spare = Some(fresh.clone());
+        Some(V::S(fresh))
     }
 }
-pub fn chars_it(a: &V) -> ChIt { match a { V::S(s) => ChIt { s: s.clone(), at: 0 }, _ => bail() } }
+impl ChIt {
+    /// The next character, lent: read by a loop whose variable is only
+    /// read, it is not counted in and out at each turn.
+    #[inline(always)]
+    pub fn next_ref(&mut self) -> Option<&V> {
+        let b = *self.s.as_bytes().get(self.at)?;
+        if b < 128 { self.at += 1; return Some(&self.ascii[b as usize]); }
+        // (the text is UTF-8: the first byte says how long the character is)
+        let n = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 };
+        let piece = &self.s[self.at..self.at + n];
+        self.at += n;
+        let reused = match &mut self.cur {
+            V::S(rc) => match Rc::get_mut(rc) { Some(text) => { text.clear(); text.push_str(piece); true } None => false },
+            _ => false,
+        };
+        if !reused { self.cur = vs(piece.to_string()); }
+        Some(&self.cur)
+    }
+}
+pub fn chars_it(a: &V) -> ChIt { match a { V::S(s) => ChIt { s: s.clone(), at: 0, ascii: ASCII.with(|t| t.clone()), spare: None, cur: V::U }, _ => bail() } }
 
 #[inline]
 pub fn truth(v: &V) -> bool { match v { V::B(b) => *b, V::U => false, _ => bail() } }
 #[inline]
 pub fn as_bool(v: &V) -> bool { match v { V::B(b) => *b, _ => bail() } }
 
+thread_local! {
+    /// the texts of the small Ints, as map keys: `counts[n]` asks for the
+    /// same few thousand over and over, and each was written out anew
+    static INT_KEYS: RefCell<Vec<Option<Rc<String>>>> = RefCell::new(vec![None; 4096]);
+}
+#[inline]
+fn int_key(i: i64) -> Rc<String> {
+    if i < 0 || i >= 4096 { return Rc::new(i.to_string()); }
+    INT_KEYS.with(|t| {
+        let mut t = t.borrow_mut();
+        let slot = &mut t[i as usize];
+        match slot {
+            Some(k) => k.clone(),
+            None => { let k = Rc::new(i.to_string()); *slot = Some(k.clone()); k }
+        }
+    })
+}
+
 /// The text a value is as a map key, when it is a plain one.
 #[inline]
 fn key_of(v: &V) -> Rc<String> {
     match v {
         V::S(s) => s.clone(),
-        V::I(i) => Rc::new(i.to_string()),
+        V::I(i) => int_key(*i),
         V::B(b) => Rc::new(b.to_string()),
         _ => bail(),
     }
 }
 
-fn has_num(xs: &[V]) -> bool { xs.iter().any(|x| matches!(x, V::I(_) | V::F(_) | V::L(_) | V::X(_))) }
+fn has_num(xs: &[V]) -> bool { xs.iter().any(|x| matches!(x, V::I(_) | V::F(_) | V::L(_) | V::X(_) | V::R(_))) }
 
 /// The common cases of `add`, written where it is called.
 #[inline(always)]
@@ -618,7 +922,7 @@ fn host_cmp(op: &str, a: &V, b: &V) -> bool {
 pub fn eq(a: &V, b: &V) -> bool {
     match (a, b) {
         (V::I(x), V::I(y)) => x == y,
-        (V::S(x), V::S(y)) => Rc::ptr_eq(x, y) || (x.len() == y.len() && x.as_bytes() == y.as_bytes()),
+        (V::S(x), V::S(y)) => Rc::ptr_eq(x, y) || same(x.as_bytes(), y.as_bytes()),
         _ => eq_slow(a, b),
     }
 }
@@ -632,7 +936,7 @@ fn eq_slow(a: &V, b: &V) -> bool {
         (V::U, _) | (_, V::U) => false,
         // two lists: equal when their elements are, in order
         (V::L(_), V::L(_)) => match deq(a, b) { Some(r) => r, None => host_cmp("cmp:==", a, b) },
-        (V::L(_), _) | (_, V::L(_)) | (V::X(_), _) | (_, V::X(_)) => host_cmp("cmp:==", a, b),
+        (V::L(_), _) | (_, V::L(_)) | (V::X(_), _) | (_, V::X(_)) | (V::R(_), _) | (_, V::R(_)) => host_cmp("cmp:==", a, b),
         (V::U, V::U) => true,
         (V::U, _) | (_, V::U) => false,
         (V::B(x), V::B(y)) => x == y,
@@ -645,7 +949,7 @@ fn eq_slow(a: &V, b: &V) -> bool {
 pub fn ne(a: &V, b: &V) -> bool {
     match (a, b) {
         (V::I(x), V::I(y)) => x != y,
-        (V::S(x), V::S(y)) => !(Rc::ptr_eq(x, y) || (x.len() == y.len() && x.as_bytes() == y.as_bytes())),
+        (V::S(x), V::S(y)) => !(Rc::ptr_eq(x, y) || same(x.as_bytes(), y.as_bytes())),
         _ => ne_slow(a, b),
     }
 }
@@ -657,7 +961,7 @@ fn ne_slow(a: &V, b: &V) -> bool {
         (V::U, V::U) => false,
         (V::U, _) | (_, V::U) => true,
         (V::L(_), V::L(_)) => match deq(a, b) { Some(r) => !r, None => host_cmp("cmp:!=", a, b) },
-        (V::L(_), _) | (_, V::L(_)) | (V::X(_), _) | (_, V::X(_)) => host_cmp("cmp:!=", a, b),
+        (V::L(_), _) | (_, V::L(_)) | (V::X(_), _) | (_, V::X(_)) | (V::R(_), _) | (_, V::R(_)) => host_cmp("cmp:!=", a, b),
         (V::U, V::U) => false,
         (V::U, _) | (_, V::U) => true,
         (V::B(x), V::B(y)) => x != y,
@@ -743,7 +1047,7 @@ fn deq(a: &V, b: &V) -> Option<bool> {
         (V::U, V::U) => true,
         (V::F(x), V::F(y)) => x == y,
         (V::I(_), V::F(_)) | (V::F(_), V::I(_)) => return None,
-        (V::X(_), V::X(_)) => return None,
+        (V::X(_) | V::R(_), V::X(_) | V::R(_)) => return None,
         (V::L(x), V::L(y)) => {
             if x.len() != y.len() { return Some(false); }
             for (p, q) in x.iter().zip(y.iter()) { if !deq(p, q)? { return Some(false); } }
@@ -751,7 +1055,7 @@ fn deq(a: &V, b: &V) -> Option<bool> {
         }
         (V::M(x), V::M(y)) => {
             if x.len() != y.len() { return Some(false); }
-            for (k, v) in x.e.iter() {
+            for (k, v) in x.entries() {
                 match y.get(k) { Some(w) => { if !deq(v, w)? { return Some(false); } } None => return Some(false) }
             }
             true
@@ -775,8 +1079,8 @@ pub fn field(t: &V, k: &V) -> V {
             let ks = krc.as_str();
             if m.has("_type") || m.has("_variant") { return V::U; }
             match ks {
-                "keys" => V::L(Rc::new(m.e.iter().map(|(key, _)| V::S(key.clone())).collect())),
-                "values" => V::L(Rc::new(m.e.iter().map(|(_, v)| v.clone()).collect())),
+                "keys" => V::L(Rc::new(m.entries().map(|(key, _)| V::S(key.clone())).collect())),
+                "values" => V::L(Rc::new(m.v.clone())),
                 "length" | "len" | "size" => V::I(m.len() as i64),
                 _ => V::U,
             }
@@ -792,6 +1096,8 @@ pub fn field(t: &V, k: &V) -> V {
             _ => bail(),
         },
         V::X(raw) => x_field(raw, kstr(k)),
+        // (a field it does not have: the interpreter's error)
+        V::R(r) => match r.at(kstr(k)) { Some(v) => v.clone(), None => bail() },
         _ => bail(),
     }
 }
@@ -821,6 +1127,13 @@ fn x_field(raw: &[u8], name: &str) -> V {
 /// `sum(xs)` of Ints: exact, and an Int past 64 bits is the host's.
 pub fn b_sum(a: &V) -> V {
     if let V::L(xs) = a {
+        // within 64 bits all along: machine additions, nothing wider
+        let mut small: i64 = 0;
+        let mut fits = true;
+        for x in xs.iter() {
+            match x { V::I(n) => match small.checked_add(*n) { Some(t) => small = t, None => { fits = false; break; } }, _ => { fits = false; break; } }
+        }
+        if fits { return V::I(small); }
         let mut acc: i128 = 0;
         let mut ints = true;
         for x in xs.iter() { match x { V::I(n) => acc += *n as i128, _ => { ints = false; break; } } }
@@ -995,10 +1308,31 @@ impl<'a> std::ops::Deref for Bw<'a> {
 
 #[inline]
 pub fn field_ref<'a>(t: &'a V, k: &V) -> Bw<'a> {
-    if let (V::M(m), V::S(krc)) = (t, k) {
-        if let Some(v) = m.get_rc(krc) { return Bw::R(v); }
+    match (t, k) {
+        (V::M(m), V::S(krc)) => { if let Some(v) = m.get_rc(krc) { return Bw::R(v); } }
+        (V::R(r), V::S(krc)) => { if let Some(v) = r.at(krc) { return Bw::R(v); } }
+        _ => {}
     }
     Bw::O(field(t, k))
+}
+
+/// `t.k` where nothing says where `k` is: it is looked for where it was
+/// found the last time this reading was made, then as `field_ref` finds it.
+#[inline(always)]
+pub fn field_ic<'a>(t: &'a V, k: &V, at: &Cell<u32>) -> Bw<'a> {
+    if let (V::M(m), V::S(krc)) = (t, k) {
+        let p = at.get() as usize;
+        if let Some(key) = m.key_at(p) {
+            if Rc::ptr_eq(key, krc) { return Bw::R(&m.v[p]); }
+        }
+        if m.k.names.len() <= 32 {
+            if let Some(i) = m.k.names.iter().position(|n| Rc::ptr_eq(n, krc)) {
+                at.set(i as u32);
+                return Bw::R(&m.v[i]);
+            }
+        }
+    }
+    field_ref(t, k)
 }
 
 #[inline]
@@ -1084,6 +1418,20 @@ fn plain_keys(pairs: &[V]) -> bool {
     pairs.chunks(2).all(|p| match &p[0] { V::S(k) => k.as_str() != "_status", V::I(_) => true, _ => false })
 }
 
+/// `m = with(m, k, v)`: one key written in place
+#[inline]
+pub fn with_assign1(t: &mut V, k: V, v: V) {
+    if let V::M(m) = t {
+        let plain = match &k { V::S(key) => key.as_str() != "_status", V::I(_) => true, _ => false };
+        if plain {
+            let key = match k { V::S(key) => key, other => key_of(&other) };
+            Rc::make_mut(m).insert(key, v);
+            return;
+        }
+    }
+    with_assign(t, vec![k, v])
+}
+
 /// `m = with(m, k, v, …)`: the map is written in place
 pub fn with_assign(t: &mut V, pairs: Vec<V>) {
     if let V::M(m) = t {
@@ -1131,31 +1479,29 @@ impl Iterator for It {
 thread_local! {
     /// the 128 one-character ASCII strings: a lexer reads its text one
     /// character at a time, and each used to be an allocation
-    static ASCII: Vec<V> = (0u8..128).map(|b| V::S(Rc::new((b as char).to_string()))).collect();
+    static ASCII: Rc<Vec<V>> = Rc::new((0u8..128).map(|b| V::S(Rc::new((b as char).to_string()))).collect());
     static CX: Cx = make_cx();
     static K_KEY: Rc<String> = Rc::new("key".to_string());
     static K_VALUE: Rc<String> = Rc::new("value".to_string());
 }
 
 /// `for x in v`
-pub fn iter(v: V) -> It {
+pub fn iter(v: V) -> It { It { xs: iter_list(v), i: 0 } }
+
+/// What `for x in v` goes through, as a list: the loop reads each element
+/// where it lies when its variable is only read.
+pub fn iter_list(v: V) -> Rc<Vec<V>> {
     match v {
-        V::L(xs) => It { xs, i: 0 },
-        V::U => It { xs: Rc::new(Vec::new()), i: 0 },
+        V::L(xs) => xs,
+        V::U => Rc::new(Vec::new()),
         V::M(m) => {
-            let kk = K_KEY.with(|k| k.clone());
-            let kv = K_VALUE.with(|k| k.clone());
-            let xs = m.e.iter().map(|(k, x)| {
-                let mut e = Mp::with_capacity(2);
-                e.e.push((kk.clone(), V::S(k.clone())));
-                e.e.push((kv.clone(), x.clone()));
-                V::M(Rc::new(e))
-            }).collect();
-            It { xs: Rc::new(xs), i: 0 }
+            let shape = Keys::of(vec![K_KEY.with(|k| k.clone()), K_VALUE.with(|k| k.clone())], true);
+            let xs = m.entries().map(|(k, x)| V::M(Rc::new(Mp { k: shape.clone(), v: vec![V::S(k.clone()), x.clone()] }))).collect();
+            Rc::new(xs)
         }
         V::S(s) => {
             let xs = s.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).filter(|l| !l.is_empty()).map(|l| vs(l.to_string())).collect();
-            It { xs: Rc::new(xs), i: 0 }
+            Rc::new(xs)
         }
         _ => bail(),
     }
@@ -1263,6 +1609,36 @@ fn in_table(m: &Members, n: &str) -> bool {
     }
 }
 
+/// `x == "op"`: a text against a constant, its bytes compared here.
+#[inline(always)]
+pub fn eq_k(a: &V, lit: &str, k: &V) -> bool {
+    match a { V::S(x) => x.as_str() == lit, _ => eq(a, k) }
+}
+
+/// `t[i] == "x"`: on a text, its character at `i` compared where it lies;
+/// anything else as `index` then `eq_k` answer it.
+#[inline]
+pub fn at_eq_k(t: &V, i: i64, lit: &str, k: &V) -> bool {
+    if let V::S(s) = t {
+        if i >= 0 {
+            let p = i as usize;
+            match chars_of(s) {
+                Some(Chars::Ascii) => { if p < s.len() { return s.as_bytes()[p..p + 1] == *lit.as_bytes(); } }
+                Some(Chars::At(at)) => { if p + 1 < at.len() { return s.as_bytes()[at[p] as usize..at[p + 1] as usize] == *lit.as_bytes(); } }
+                None => { if p < s.len() && s.as_bytes()[..=p].is_ascii() { return s.as_bytes()[p..p + 1] == *lit.as_bytes(); } }
+            }
+        }
+    }
+    eq_k(&*index_ref(t, &V::I(i)), lit, k)
+}
+
+/// `contains(["(", "[", "{"], x)` on a few string constants: `among` is
+/// the comparison with each, written where it is asked.
+#[inline(always)]
+pub fn c_among(cx: &Cx, i: usize, x: &V, among: impl Fn(&str) -> bool) -> V {
+    match x { V::S(n) => V::B(among(n.as_str())), _ => b_contains(&cx.l[i], x) }
+}
+
 /// `contains(["and", "as", …], x)` on a list literal of string constants.
 #[inline]
 pub fn c_contains(cx: &Cx, i: usize, x: &V) -> V {
@@ -1282,14 +1658,14 @@ pub fn b_contains(a: &V, b: &V) -> V {
                 V::S(n) => {
                     let mut odd = false;
                     for x in xs.iter() {
-                        match x { V::S(s) => { if str_eq(s, n) { return V::B(true); } } V::X(_) => odd = true, _ => {} }
+                        match x { V::S(s) => { if str_eq(s, n) { return V::B(true); } } V::X(_) | V::R(_) => odd = true, _ => {} }
                     }
                     if !odd { return V::B(false); }
                 }
                 V::I(n) => {
                     let mut odd = false;
                     for x in xs.iter() {
-                        match x { V::I(i) => { if i == n { return V::B(true); } } V::F(_) | V::X(_) => odd = true, _ => {} }
+                        match x { V::I(i) => { if i == n { return V::B(true); } } V::F(_) | V::X(_) | V::R(_) => odd = true, _ => {} }
                     }
                     if !odd { return V::B(false); }
                 }
@@ -1471,13 +1847,13 @@ pub fn b_push(args: &[&V]) -> V {
 
 pub fn b_keys(a: &V) -> V {
     match a {
-        V::M(m) => V::L(Rc::new(m.e.iter().map(|(k, _)| V::S(k.clone())).collect())),
+        V::M(m) => V::L(Rc::new(m.entries().map(|(k, _)| V::S(k.clone())).collect())),
         _ => host("b:keys", &[a]),
     }
 }
 pub fn b_values(a: &V) -> V {
     match a {
-        V::M(m) => V::L(Rc::new(m.e.iter().map(|(_, v)| v.clone()).collect())),
+        V::M(m) => V::L(Rc::new(m.v.clone())),
         _ => host("b:values", &[a]),
     }
 }
@@ -1592,6 +1968,13 @@ pub fn b_with(args: &[&V]) -> V {
 }
 
 /// `map(k, v, …)`, the constructor
+/// `map("a", x, "b", y)` whose keys are constants, each written once: the
+/// entries as written, without asking for each key whether it is there.
+#[inline]
+pub fn rec_new(keys: &Rc<Keys>, v: Vec<V>) -> V { V::M(Rc::new(Mp { k: keys.clone(), v })) }
+#[inline(always)]
+pub fn kr(k: &V) -> Rc<String> { match k { V::S(s) => s.clone(), _ => bail() } }
+
 pub fn b_map(args: &[&V]) -> V {
     if args.len() % 2 == 0 && args.chunks(2).all(|p| matches!(p[0], V::S(_))) {
         let mut out = Mp::with_capacity(args.len() / 2);
@@ -1666,6 +2049,18 @@ pub fn l_count(a: &V, mut f: impl FnMut(V) -> V) -> V {
     V::I(n)
 }
 /// sort_by: the keys are computed here, the ordering is the interpreter's
+/// `sort_by(xs, x => [a, b])` whose key is a list of Ints by the types of
+/// the program: the keys are machine integers side by side, compared in
+/// order (the lists the host would compare, without building them).
+pub fn l_sort_by_ints<const N: usize>(a: &V, desc: bool, mut f: impl FnMut(&V) -> [i64; N]) -> V {
+    let xs = items(a);
+    if xs.is_empty() { return l_sort_by(a, None, |x| x); }
+    let mut order: Vec<([i64; N], u32)> = Vec::with_capacity(xs.len());
+    for (i, x) in xs.iter().enumerate() { order.push((f(x), i as u32)); }
+    if desc { order.sort_by(|x, y| y.0.cmp(&x.0)); } else { order.sort_by(|x, y| x.0.cmp(&y.0)); }
+    V::L(Rc::new(order.into_iter().map(|(_, i)| xs[i as usize].clone()).collect()))
+}
+
 pub fn l_sort_by(a: &V, order: Option<&V>, mut f: impl FnMut(V) -> V) -> V {
     let xs = items(a);
     let mut keys = Vec::with_capacity(xs.len());
@@ -1731,7 +2126,7 @@ pub fn p_list_of(v: &V, kind: char) {
     match v { V::L(xs) => { if !xs.iter().all(|x| p_elem(x, kind)) { bail(); } } _ => bail() }
 }
 pub fn p_map_of(v: &V, kind: char) {
-    match v { V::M(m) => { if !m.e.iter().all(|(_, x)| p_elem(x, kind)) { bail(); } } _ => bail() }
+    match v { V::M(m) => { if !m.v.iter().all(|x| p_elem(x, kind)) { bail(); } } _ => bail() }
 }
 
 /// A literal pattern of `match`
@@ -1743,4 +2138,4 @@ pub fn pat_eq(v: &V, lit: &V) -> bool {
 /// No arm matched: `()` — unless the subject is a variant (the interpreter
 /// raises there)
 #[inline]
-pub fn no_arm(v: &V) -> V { if matches!(v, V::X(_)) { bail() } else { V::U } }
+pub fn no_arm(v: &V) -> V { if matches!(v, V::X(_) | V::R(_)) { bail() } else { V::U } }

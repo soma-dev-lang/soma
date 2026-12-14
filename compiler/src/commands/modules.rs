@@ -345,7 +345,7 @@ pub fn graphs(o: &Opened) -> (Vec<String>, serde_json::Value) {
         lines.push(format!("  {:<28} declares: {:<32} observed: {}", l.name, if d.is_empty() { "—".to_string() } else { d.join(", ") }, if obs.is_empty() { "—".to_string() } else { obs.join(", ") }));
     }
     let undeclared: Vec<&(String, String)> = observed.iter().filter(|p| !declared.contains(p)).collect();
-    let unobserved: Vec<&(String, String)> = declared.iter().filter(|p| !observed.contains(p)).collect();
+    let unobserved: Vec<&(String, String)> = declared.iter().filter(|p| !observed.contains::<(String, String)>(*p)).collect();
     lines.push(String::new());
     if !o.analysis.measure.chosen { lines.push("no skeleton says `of`: nothing is observed yet.".to_string()); }
     lines.push(format!("observed and not declared: {}", if undeclared.is_empty() { "none".to_string() } else { undeclared.iter().map(|(a, b)| format!("{} → {} ({})", a, b, o.analysis.observed.get(&(a.clone(), b.clone())).map(|s| s.len()).unwrap_or(0))).collect::<Vec<_>>().join(", ") }));

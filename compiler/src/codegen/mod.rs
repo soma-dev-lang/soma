@@ -1,5 +1,6 @@
 pub mod native;
 pub mod native_dyn;
+pub mod native_dyn_ty;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub mod wasm_jit;
 

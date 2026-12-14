@@ -19,6 +19,7 @@
 //! result, and an error is always raised by the interpreter itself.
 
 use crate::ast::*;
+use super::native_dyn_ty::{Ty, Typer};
 use std::collections::{HashMap, HashSet};
 
 /// The head of every generated crate.
@@ -177,6 +178,14 @@ struct Gen<'a> {
     /// element, and whether all are strings (then `contains` asks a table)
     const_lists: Vec<(Vec<String>, bool)>,
     const_list_ix: HashMap<String, usize>,
+    /// the texts of each constant list of strings
+    const_texts: Vec<Vec<String>>,
+    /// the variants with named fields built here: (type, variant, field names)
+    heads: Vec<(String, String, Vec<String>)>,
+    /// the key lists of the maps written with constant keys (indices of constants)
+    shapes: Vec<Vec<usize>>,
+    /// the field readings that remember where they found their key
+    ics: usize,
     /// struct variants declared once in the program: variant -> (type, fields with a plain type)
     plain_variants: HashMap<String, (String, Vec<(String, char)>)>,
     scopes: Vec<HashSet<String>>,
@@ -192,10 +201,24 @@ struct Gen<'a> {
     /// the names of the handler being written that only ever hold an Int:
     /// each is a machine integer, not a value (`ints_of`)
     ints: HashSet<String>,
+    /// those that only ever hold a Float: each is a machine f64
+    floats: HashSet<String>,
+    /// the variables of `for` that are only read: each is the element
+    /// where it lies in the list, not a copy of it
+    lent: HashSet<String>,
+    /// locals given once, a field or an element of a name nothing writes:
+    /// they borrow it where it is, instead of holding a copy to drop
+    lent_lets: HashSet<String>,
+    /// what the program text says of the values (`native_dyn_ty`)
+    typer: std::cell::RefCell<Typer<'a>>,
+    /// the handler being written
+    cur: String,
+    /// false: the handler being written is compiled without the types
+    typed: bool,
 }
 
 /// What a name of a handler is given, at one place.
-enum Given<'e> { Value(&'e Expr), Int, Other }
+enum Given<'e> { Value(&'e Expr), Int, Typed, Other }
 
 type Givens<'e> = HashMap<String, Vec<Given<'e>>>;
 
@@ -220,7 +243,7 @@ fn givens_stmt<'e>(s: &'e Statement, in_lambda: bool, out: &mut Givens<'e>) {
         }
         Statement::For { var, iter, body, .. } => {
             let ranged = matches!(&iter.node, Expr::FnCall { name, args } if name == "range" && (2..=3).contains(&args.len()));
-            out.entry(var.clone()).or_default().push(if ranged && !in_lambda { Given::Int } else { Given::Other });
+            out.entry(var.clone()).or_default().push(if in_lambda { Given::Other } else if ranged { Given::Int } else { Given::Typed });
             givens_expr(&iter.node, in_lambda, out);
             for st in body { givens_stmt(&st.node, in_lambda, out); }
         }
@@ -301,13 +324,30 @@ impl<'a> Gen<'a> {
     /// A list literal of string and integer constants: its index among the
     /// lists built once (a list of keywords written in a loop was built,
     /// searched and freed at every turn).
+    /// A text known when the program is compiled: a string literal
+    /// without interpolation, or `chr(N)` of an ASCII code (how a brace is
+    /// written in a string).
+    fn const_str(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Literal(Literal::String(s)) => static_text(s),
+            Expr::FnCall { name, args } if name == "chr" && args.len() == 1 => match &args[0].node {
+                Expr::Literal(Literal::Int(n)) if *n > 0 && *n < 128
+                    && self.local("chr").is_none() && !self.handlers.contains_key("chr") && !self.variants.contains("chr") && !self.all_arities.contains(&("chr", 1)) =>
+                    Some((*n as u8 as char).to_string()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn const_list(&mut self, items: &[Spanned<Expr>]) -> Option<usize> {
         if items.is_empty() { return None; }
         let mut parts = Vec::with_capacity(items.len());
         let mut strings = true;
+        let mut texts = Vec::new();
         for it in items {
             match &it.node {
-                Expr::Literal(Literal::String(s)) => { let text = static_text(s)?; parts.push(format!("k[{}].clone()", self.konst(&text))); }
+                e @ (Expr::Literal(Literal::String(_)) | Expr::FnCall { .. }) => { let text = self.const_str(e)?; parts.push(format!("k[{}].clone()", self.konst(&text))); texts.push(text); }
                 Expr::Literal(Literal::Int(n)) => { strings = false; parts.push(format!("V::I({}i64)", n)); }
                 _ => return None,
             }
@@ -315,6 +355,7 @@ impl<'a> Gen<'a> {
         let key = parts.join(",");
         if let Some(i) = self.const_list_ix.get(&key) { return Some(*i); }
         let i = self.const_lists.len();
+        self.const_texts.push(if strings { texts } else { Vec::new() });
         self.const_lists.push((parts, strings));
         self.const_list_ix.insert(key, i);
         Some(i)
@@ -400,29 +441,66 @@ impl<'a> Gen<'a> {
     /// `Int`, the variable of a `for` over `range`, a local given integer
     /// literals, lengths, and sums, differences and products of such names
     /// — and nothing else, anywhere in the handler.
-    fn ints_of(&self, h: &OnSection) -> HashSet<String> {
+    fn ints_of(&mut self, h: &OnSection) -> (HashSet<String>, HashSet<String>) {
+        let none = (HashSet::new(), HashSet::new());
+        self.typed = self.typer.borrow().on;
         let mut givens: Givens = HashMap::new();
         for p in &h.params {
             let int = matches!(&p.ty.node, TypeExpr::Simple(t) if t == "Int");
-            givens.entry(p.name.clone()).or_default().push(if int { Given::Int } else { Given::Other });
+            givens.entry(p.name.clone()).or_default().push(if int { Given::Int } else { Given::Typed });
         }
         for st in &h.body { givens_stmt(&st.node, false, &mut givens); }
+        self.lent_lets.clear();
+        self.lent = givens.iter().filter(|(_, gs)| gs.iter().all(|g| matches!(g, Given::Typed))).map(|(n, _)| n.clone()).collect();
         // a name declared twice (a `let` in each of two blocks) keeps one
         // kind for all its places: the rule below asks every one of them;
         // a builtin a local hides is not the builtin
-        if givens.contains_key("len") || givens.contains_key("range") || givens.contains_key("ord") { return HashSet::new(); }
-        if self.handlers.contains_key("range") || self.handlers.contains_key("len") { return HashSet::new(); }
-        let mut ints: HashSet<String> = givens.iter().filter(|(_, gs)| !gs.iter().any(|g| matches!(g, Given::Other))).map(|(n, _)| n.clone()).collect();
+        const BUILTINS: [&str; 8] = ["len", "range", "ord", "to_float", "to_int", "sum", "split", "map"];
+        if BUILTINS.iter().any(|b| givens.contains_key(*b) || self.handlers.contains_key(*b) || self.variants.contains(*b)) {
+            self.typed = false;
+            return none;
+        }
+        let free: HashSet<String> = givens.iter().filter(|(_, gs)| !gs.iter().any(|g| matches!(g, Given::Other))).map(|(n, _)| n.clone()).collect();
+        let mut ints = free.clone();
         loop {
             let out: Vec<String> = ints.iter().filter(|n| givens[*n].iter().any(|g| match g {
                 Given::Value(e) => !self.int_typed(e, &ints),
                 Given::Int => false,
+                Given::Typed => !(self.typed && self.typer.borrow().var(&self.cur, n) == Ty::Int),
                 Given::Other => true,
             })).cloned().collect();
             if out.is_empty() { break; }
             for n in out { ints.remove(&n); }
         }
-        ints
+        // a Float everywhere it is given a value: the types say it (one
+        // type per name, joined over every place)
+        let floats: HashSet<String> = if !self.typed { HashSet::new() } else {
+            free.iter().filter(|n| !ints.contains(*n) && self.typer.borrow().var(&self.cur, n) == Ty::Float
+                && !givens[*n].iter().any(|g| matches!(g, Given::Int))).cloned().collect()
+        };
+        // `let k = t.kind`, `let x = xs[i]`: given once and never written,
+        // read from a name itself given once and never written
+        fn root(e: &Expr) -> Option<&str> {
+            match e {
+                // (one step from the name: a longer path goes through values
+                // that live for its statement only)
+                Expr::FieldAccess { target, .. } | Expr::Index { target, .. } => match &target.node { Expr::Ident(n) => Some(n.as_str()), _ => None },
+                _ => None,
+            }
+        }
+        let still = |n: &str| givens.get(n).is_some_and(|gs| !ints.contains(n) && !floats.contains(n)
+            && (gs.iter().all(|g| matches!(g, Given::Typed)) || (gs.len() == 1 && matches!(gs[0], Given::Value(_)))));
+        self.lent_lets = givens.iter().filter(|(n, gs)| gs.len() == 1 && !ints.contains(*n) && !floats.contains(*n) && match &gs[0] {
+            Given::Value(e) => matches!(e, Expr::FieldAccess { .. } | Expr::Index { .. }) && root(e).is_some_and(|r| r != n.as_str() && still(r)),
+            _ => false,
+        }).map(|(n, _)| n.clone()).collect();
+        (ints, floats)
+    }
+
+    /// What the types say `e` is, in the handler being written.
+    fn ty(&self, e: &Expr) -> Ty {
+        if !self.typed { return Ty::Any; }
+        self.typer.borrow_mut().of(&self.cur, e)
     }
 
     fn int_typed(&self, e: &Expr, ints: &HashSet<String>) -> bool {
@@ -437,14 +515,61 @@ impl<'a> Gen<'a> {
                 self.int_typed(&left.node, ints) && self.int_typed(&right.node, ints),
             Expr::FnCall { name, args } if (name == "len" || name == "ord") && args.len() == 1 =>
                 !self.handlers.contains_key(name.as_str()) && !self.variants.contains(name.as_str()) && !self.all_arities.contains(&(name.as_str(), 1)),
+            Expr::Literal(_) => false,
+            _ => self.ty(e) == Ty::Int,
+        }
+    }
+
+    /// An Int by the types alone: a name the handler keeps as a value, an
+    /// element of a list of Ints, a field declared or built Int.
+    fn int_known(&self, e: &Expr) -> bool {
+        self.int_typed(e, &self.ints) || (self.typed && self.ty(e) == Ty::Int)
+    }
+
+    /// `e` is written as a machine f64: a Float by the types, in a form
+    /// this compiler computes without a value.
+    fn is_flt(&self, e: &Expr) -> bool {
+        if !self.typed { return false; }
+        match e {
+            Expr::Ident(n) => self.floats.contains(n),
+            Expr::BinaryOp { op: BinOp::Add | BinOp::Sub | BinOp::Mul, .. } => self.ty(e) == Ty::Float,
+            Expr::FnCall { name, args } if name == "to_float" && args.len() == 1 => self.ty(e) == Ty::Float,
             _ => false,
         }
     }
 
+    /// `e`, a Float or an Int by the types, as a Rust f64 (an Int is
+    /// converted as `Int + Float` converts it).
+    fn flt(&mut self, e: &Expr) -> R<String> {
+        if self.int_known(e) { return Ok(format!("({} as f64)", self.int(e)?)); }
+        Ok(match e {
+            Expr::Literal(Literal::Float(f)) => format!("f64::from_bits(0x{:x}u64)", f.to_bits()),
+            Expr::Ident(n) if self.floats.contains(n) => format!("u_{}", n),
+            Expr::BinaryOp { left, op: op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), right } if self.ty(e) == Ty::Float => {
+                let l = self.flt(&left.node)?;
+                let r = self.flt(&right.node)?;
+                format!("({} {} {})", l, match op { BinOp::Add => "+", BinOp::Sub => "-", _ => "*" }, r)
+            }
+            Expr::FnCall { name, args } if name == "to_float" && args.len() == 1 && self.ty(e) == Ty::Float => self.flt(&args[0].node)?,
+            Expr::Index { target, index } if self.int_known(&index.node) => {
+                let t = self.rf(&target.node)?;
+                let i = self.int(&index.node)?;
+                format!("idx_f({}, {})", t, i)
+            }
+            _ => format!("as_f({})", self.rf(e)?),
+        })
+    }
+
     /// Whether `e` is an Int by its form, in the handler being written.
     fn is_int(&self, e: &Expr) -> bool {
-        // (a literal alone is written as before)
-        !self.ints.is_empty() && !matches!(e, Expr::Literal(_)) && self.int_typed(e, &self.ints)
+        // (a literal alone is written as before; a call, a field or an
+        // element known to be an Int is still read as a value)
+        match e {
+            Expr::Ident(n) => self.ints.contains(n),
+            Expr::BinaryOp { .. } => self.int_typed(e, &self.ints),
+            Expr::FnCall { name, .. } if name == "len" || name == "ord" => self.int_typed(e, &self.ints),
+            _ => false,
+        }
     }
 
     /// `e`, an Int by its form, as a Rust i64. Past 64 bits the compiled
@@ -452,20 +577,29 @@ impl<'a> Gen<'a> {
     fn int(&mut self, e: &Expr) -> R<String> {
         Ok(match e {
             Expr::Literal(Literal::Int(n)) => format!("({}i64)", n),
-            Expr::Ident(n) => format!("u_{}", n),
-            Expr::BinaryOp { left, op, right } => {
+            Expr::Ident(n) if self.ints.contains(n) => format!("u_{}", n),
+            Expr::BinaryOp { left, op: op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Mod), right } if self.int_known(&left.node) && self.int_known(&right.node) => {
                 let f = match op { BinOp::Add => "ck_add", BinOp::Sub => "ck_sub", BinOp::Mod => "ck_rem", _ => "ck_mul" };
                 let l = self.int(&left.node)?;
                 let r = self.int(&right.node)?;
                 format!("{}({}, {})", f, l, r)
             }
-            Expr::FnCall { name, args } => format!("{}({})", if name == "ord" { "ord_i" } else { "len_i" }, self.rf(&args[0].node)?),
-            _ => unreachable!(),
+            Expr::FnCall { name, args } if (name == "len" || name == "ord") && args.len() == 1 && self.int_typed(e, &self.ints) =>
+                format!("{}({})", if name == "ord" { "ord_i" } else { "len_i" }, self.rf(&args[0].node)?),
+            Expr::Index { target, index } if self.int_known(&index.node) => {
+                let t = self.rf(&target.node)?;
+                let i = self.int(&index.node)?;
+                format!("idx_i({}, {})", t, i)
+            }
+            // an Int by the types: read as a value, and checked
+            _ => format!("as_i({})", self.rf(e)?),
         })
     }
 
     fn val(&mut self, e: &Expr) -> R<String> {
+        if let Expr::FnCall { .. } = e { if let Some(t) = self.const_str(e) { return Ok(format!("cx.k[{}].clone()", self.konst(&t))); } }
         if self.is_int(e) { return Ok(format!("V::I({})", self.int(e)?)); }
+        if self.is_flt(e) { return Ok(format!("V::F({})", self.flt(e)?)); }
         match e {
             Expr::Literal(l) => self.lit(l),
             Expr::Ident(name) => match self.local(name) {
@@ -504,8 +638,18 @@ impl<'a> Gen<'a> {
                 Ok(format!("V::L(Rc::new(vec![{}]))", parts.join(", ")))
             }
             Expr::FieldAccess { target, field } => {
+                let at = self.place(&target.node, field);
                 let t = self.rf(&target.node)?;
-                Ok(format!("field({}, &cx.k[{}])", t, self.konst(field)))
+                if let (Some(i), Some(h)) = (at, self.var_head(&target.node)) {
+                    return Ok(format!("field_var({}, {}, &cx.heads[{}], &cx.k[{}]).clone()", t, i, h, self.konst(field)));
+                }
+                if let (Some(i), Some(sh)) = (at, self.rec_shape(&target.node)) {
+                    return Ok(format!("field_shape({}, {}, &cx.shapes[{}], &cx.k[{}]).clone()", t, i, sh, self.konst(field)));
+                }
+                match at {
+                    Some(i) => Ok(format!("field_at({}, {}, &cx.k[{}]).clone()", t, i, self.konst(field))),
+                    None => { self.ics += 1; Ok(format!("(*field_ic({}, &cx.k[{}], &cx.ic[{}])).clone()", t, self.konst(field), self.ics - 1)) }
+                }
             }
             Expr::Index { target, index } => {
                 let t = self.rf(&target.node)?;
@@ -544,9 +688,14 @@ impl<'a> Gen<'a> {
                         for (n, kind) in &decl {
                             let at = fields.iter().position(|(k, _)| k == n).unwrap_or(0);
                             tests.push(format!("matches!(f{}_, V::{}(_))", at, match kind { 'i' => "I", 's' => "S", _ => "B" }));
-                            ordered.push(format!("({:?}, &f{}_)", n, at));
+                            ordered.push(format!("f{}_", at));
                         }
-                        Ok(format!("{{ {}if {} {{ variant_x({:?}, {:?}, &[{}]) }} else {{ {} }} }}", lets, tests.join(" && "), ty, type_name, ordered.join(", "), slow))
+                        let key = (ty.clone(), type_name.clone());
+                        let head = match self.heads.iter().position(|h| h.0 == key.0 && h.1 == key.1) {
+                            Some(i) => i,
+                            None => { self.heads.push((ty.clone(), type_name.clone(), decl.iter().map(|(n, _)| n.clone()).collect())); self.heads.len() - 1 }
+                        };
+                        Ok(format!("{{ {}if {} {{ variant_r(&cx.heads[{}], vec![{}]) }} else {{ {} }} }}", lets, tests.join(" && "), head, ordered.join(", "), slow))
                     }
                     None => Ok(format!("{{ {}{} }}", lets, slow)),
                 }
@@ -559,7 +708,9 @@ impl<'a> Gen<'a> {
 
     /// A `&V`.
     fn rf(&mut self, e: &Expr) -> R<String> {
+        if let Expr::FnCall { .. } = e { if let Some(t) = self.const_str(e) { return Ok(format!("&cx.k[{}]", self.konst(&t))); } }
         if self.is_int(e) { return Ok(format!("&V::I({})", self.int(e)?)); }
+        if self.is_flt(e) { return Ok(format!("&V::F({})", self.flt(e)?)); }
         match e {
             Expr::Ident(name) => match self.local(name) {
                 Some(_) => Ok(format!("&u_{}", name)),
@@ -572,8 +723,18 @@ impl<'a> Gen<'a> {
             // read where it is: no copy of the field or the element for a
             // comparison or an argument
             Expr::FieldAccess { target, field } => {
+                let at = self.place(&target.node, field);
                 let t = self.rf(&target.node)?;
-                Ok(format!("&*field_ref({}, &cx.k[{}])", t, self.konst(field)))
+                if let (Some(i), Some(h)) = (at, self.var_head(&target.node)) {
+                    return Ok(format!("&*field_var({}, {}, &cx.heads[{}], &cx.k[{}])", t, i, h, self.konst(field)));
+                }
+                if let (Some(i), Some(sh)) = (at, self.rec_shape(&target.node)) {
+                    return Ok(format!("&*field_shape({}, {}, &cx.shapes[{}], &cx.k[{}])", t, i, sh, self.konst(field)));
+                }
+                match at {
+                    Some(i) => Ok(format!("&*field_at({}, {}, &cx.k[{}])", t, i, self.konst(field))),
+                    None => { self.ics += 1; Ok(format!("&*field_ic({}, &cx.k[{}], &cx.ic[{}])", t, self.konst(field), self.ics - 1)) }
+                }
             }
             Expr::Index { target, index } => {
                 let t = self.rf(&target.node)?;
@@ -588,15 +749,63 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// Where the types say the field `field` of `target` lies: the place
+    /// of the key in a map built with constant keys. A hint: the generated
+    /// code checks the key it finds there.
+    fn place(&self, target: &Expr, field: &str) -> Option<usize> {
+        match self.ty(target) {
+            Ty::Rec(fs, _) | Ty::Var(_, fs) => fs.iter().position(|(n, _)| n == field),
+            _ => None,
+        }
+    }
+
+    /// The keys of the record the types say `target` is, when the program
+    /// writes a record of exactly those keys somewhere: a record written
+    /// there holds those very keys, and its fields are then where they were
+    /// written.
+    fn rec_shape(&self, target: &Expr) -> Option<usize> {
+        let Ty::Rec(fs, _) = self.ty(target) else { return None };
+        self.shapes.iter().position(|ks| ks.len() == fs.len() && ks.iter().zip(fs.iter()).all(|(k, (n, _))| self.consts.get(*k) == Some(n)))
+    }
+
+    /// The head of the variant the types say `target` is, when it is one
+    /// written here as the host encodes it: a value made in this crate holds
+    /// that very head, and its fields are then where they were declared.
+    fn var_head(&mut self, target: &Expr) -> Option<usize> {
+        let Ty::Var(variant, fs) = self.ty(target) else { return None };
+        let (ty, decl) = self.plain_variants.get(&variant).cloned()?;
+        if decl.len() != fs.len() || decl.iter().zip(fs.iter()).any(|((a, _), (b, _))| a != b) { return None; }
+        Some(match self.heads.iter().position(|h| h.0 == ty && h.1 == variant) {
+            Some(i) => i,
+            None => { self.heads.push((ty, variant, decl.iter().map(|(n, _)| n.clone()).collect())); self.heads.len() - 1 }
+        })
+    }
+
     /// A Rust bool, where the language asks for a Bool (`&&`, `||`, `!`, a guard).
     fn strict(&mut self, e: &Expr) -> R<String> {
         match e {
-            Expr::CmpOp { left, op, right } if !self.ints.is_empty() && self.int_typed(&left.node, &self.ints) && self.int_typed(&right.node, &self.ints) => {
+            Expr::CmpOp { left, op, right } if self.int_known(&left.node) && self.int_known(&right.node) => {
                 // two machine integers: compared as such
                 let f = match op { CmpOp::Lt => "<", CmpOp::Gt => ">", CmpOp::Le => "<=", CmpOp::Ge => ">=", CmpOp::Eq => "==", CmpOp::Ne => "!=" };
                 let l = self.int(&left.node)?;
                 let r = self.int(&right.node)?;
                 Ok(format!("({} {} {})", l, f, r))
+            }
+            Expr::CmpOp { left, op: op @ (CmpOp::Eq | CmpOp::Ne), right } if self.const_str(&left.node).is_some() != self.const_str(&right.node).is_some() => {
+                // `x == "op"`: the bytes compared where the question is asked
+                let (text, other) = match self.const_str(&right.node) { Some(t) => (t, &left.node), None => (self.const_str(&left.node).unwrap_or_default(), &right.node) };
+                let not = if matches!(op, CmpOp::Ne) { "!" } else { "" };
+                // `s[i] == "x"`: the character of a text looked at where it
+                // lies, not made into a value to be compared and dropped
+                if let Expr::Index { target, index } = other {
+                    if self.int_known(&index.node) {
+                        let t = self.rf(&target.node)?;
+                        let i = self.int(&index.node)?;
+                        return Ok(format!("{}at_eq_k({}, {}, {:?}, &cx.k[{}])", not, t, i, text, self.konst(&text)));
+                    }
+                }
+                let o = self.rf(other)?;
+                Ok(format!("{}eq_k({}, {:?}, &cx.k[{}])", not, o, text, self.konst(&text)))
             }
             Expr::CmpOp { left, op, right } => {
                 let f = match op { CmpOp::Lt => "lt", CmpOp::Gt => "gt", CmpOp::Le => "le", CmpOp::Ge => "ge", CmpOp::Eq => "eq", CmpOp::Ne => "ne" };
@@ -644,6 +853,7 @@ impl<'a> Gen<'a> {
         self.scopes.push(HashSet::new());
         self.lambda_base.push(self.scopes.len() - 1);
         self.lambda_loop_base.push(self.loop_depth);
+        self.typer.borrow_mut().enter(e);
         let out = (|| -> R<String> {
             let p = self.declare(param)?;
             let mut body = String::new();
@@ -651,6 +861,7 @@ impl<'a> Gen<'a> {
             let r = self.val(result)?;
             Ok(format!("|mut {}: V| -> V {{ {} {} }}", p, body, r))
         })();
+        self.typer.borrow_mut().leave();
         self.lambda_loop_base.pop();
         self.lambda_base.pop();
         self.scopes.pop();
@@ -687,6 +898,40 @@ impl<'a> Gen<'a> {
                 ("sort_by", 2) | ("sort_by", 3) => "l_sort_by",
                 _ => return Err(format!("gives a lambda to '{}'", name)),
             };
+            // `sort_by(xs, x => [a, b])`, each part an Int by the types
+            if f == "l_sort_by" && self.typed {
+                let desc = match args.get(2) {
+                    None => Some(false),
+                    Some(Expr::Literal(Literal::String(o))) if o == "asc" => Some(false),
+                    Some(Expr::Literal(Literal::String(o))) if o == "desc" => Some(true),
+                    _ => None,
+                };
+                if let (Some(desc), Expr::Lambda { param, body }) = (desc, args[1]) {
+                    if let Expr::ListLiteral(parts) = &body.node {
+                        self.typer.borrow_mut().enter(args[1]);
+                        let int_keys = parts.iter().all(|p| self.ty(&p.node) == Ty::Int);
+                        self.typer.borrow_mut().leave();
+                        if (2..=4).contains(&parts.len()) && !param.starts_with("__args") && int_keys {
+                            let list = self.rf(args[0])?;
+                            self.scopes.push(HashSet::new());
+                            self.lambda_base.push(self.scopes.len() - 1);
+                            self.lambda_loop_base.push(self.loop_depth);
+                            self.typer.borrow_mut().enter(args[1]);
+                            let out = (|| -> R<String> {
+                                let p = self.declare(param)?;
+                                let mut ks = Vec::new();
+                                for part in parts { ks.push(self.int(&part.node)?); }
+                                Ok(format!("l_sort_by_ints::<{}>({}, {}, |{}: &V| [{}])", ks.len(), list, desc, p, ks.join(", ")))
+                            })();
+                            self.typer.borrow_mut().leave();
+                            self.lambda_loop_base.pop();
+                            self.lambda_base.pop();
+                            self.scopes.pop();
+                            return out;
+                        }
+                    }
+                }
+            }
             let list = self.rf(args[0])?;
             let order = if n == 3 { Some(self.rf(args[2])?) } else { None };
             let clo = self.closure(args[1])?;
@@ -702,7 +947,14 @@ impl<'a> Gen<'a> {
         if name == "contains" && n == 2 {
             if let Expr::ListLiteral(items) = args[0] {
                 if let Some(i) = self.const_list(items) {
-                    if self.const_lists[i].1 { return Ok(format!("c_contains(cx, {}, {})", i, self.rf(args[1])?)); }
+                    if self.const_lists[i].1 {
+                        // a few constants: compared where the question is asked
+                        if self.const_texts[i].len() <= 16 {
+                            let alts: Vec<String> = self.const_texts[i].iter().map(|t| format!("{:?}", t)).collect();
+                            return Ok(format!("c_among(cx, {}, {}, |s_| matches!(s_, {}))", i, self.rf(args[1])?, alts.join(" | ")));
+                        }
+                        return Ok(format!("c_contains(cx, {}, {})", i, self.rf(args[1])?));
+                    }
                 }
             }
         }
@@ -730,6 +982,23 @@ impl<'a> Gen<'a> {
             ("map", k) if k % 2 == 0 => Some("b_map"),
             _ => None,
         };
+        // `map("a", x, "b", y)`: constant keys, each once
+        if name == "map" && n >= 2 && n % 2 == 0 {
+            let keys: Option<Vec<String>> = args.iter().step_by(2).map(|a| match a { Expr::Literal(Literal::String(s)) => static_text(s), _ => None }).collect();
+            if let Some(keys) = keys {
+                let distinct: HashSet<&String> = keys.iter().collect();
+                if distinct.len() == keys.len() {
+                    let mut parts = Vec::with_capacity(keys.len());
+                    for i in 0..keys.len() { parts.push(self.val(args[2 * i + 1])?); }
+                    let ks: Vec<usize> = keys.iter().map(|k| self.konst(k)).collect();
+                    let shape = match self.shapes.iter().position(|s| *s == ks) {
+                        Some(i) => i,
+                        None => { self.shapes.push(ks); self.shapes.len() - 1 }
+                    };
+                    return Ok(format!("rec_new(&cx.shapes[{}], vec![{}])", shape, parts.join(", ")));
+                }
+            }
+        }
         if let Some(f) = sliced {
             return Ok(format!("{}(&[{}])", f, self.refs(args)?));
         }
@@ -893,6 +1162,11 @@ impl<'a> Gen<'a> {
             out.push_str(&format!("{} = {};\n", x, v));
             return Ok(());
         }
+        if self.floats.contains(name) {
+            let v = self.flt(value)?;
+            out.push_str(&format!("{} = {};\n", x, v));
+            return Ok(());
+        }
         let same = |e: &Expr| matches!(e, Expr::Ident(n) if n == name);
         // the forms the interpreter writes in place: the same values, without the copy
         if let Expr::FnCall { name: f, args } = value {
@@ -906,7 +1180,12 @@ impl<'a> Gen<'a> {
             if plain && f == "with" && args.len() >= 3 && (args.len() - 1) % 2 == 0 && same(&args[0].node) {
                 let mut parts = Vec::new();
                 for a in &args[1..] { parts.push(self.val(&a.node)?); }
-                out.push_str(&format!("{{ let t = vec![{}]; with_assign(&mut {}, t); }}\n", parts.join(", "), x));
+                if parts.len() == 2 {
+                    // one key: the two values as they are, no list of them
+                    out.push_str(&format!("{{ let tk = {}; let tv = {}; with_assign1(&mut {}, tk, tv); }}\n", parts[0], parts[1], x));
+                } else {
+                    out.push_str(&format!("{{ let t = vec![{}]; with_assign(&mut {}, t); }}\n", parts.join(", "), x));
+                }
                 return Ok(());
             }
             if plain && f == "without" && args.len() >= 2 && same(&args[0].node) {
@@ -922,7 +1201,12 @@ impl<'a> Gen<'a> {
                 if plain && f == "with" && args.len() % 2 == 0 && !args.is_empty() && same(&left.node) {
                     let mut parts = Vec::new();
                     for a in args { parts.push(self.val(&a.node)?); }
+                    if parts.len() == 2 {
+                    // one key: the two values as they are, no list of them
+                    out.push_str(&format!("{{ let tk = {}; let tv = {}; with_assign1(&mut {}, tk, tv); }}\n", parts[0], parts[1], x));
+                } else {
                     out.push_str(&format!("{{ let t = vec![{}]; with_assign(&mut {}, t); }}\n", parts.join(", "), x));
+                }
                     return Ok(());
                 }
             }
@@ -947,6 +1231,20 @@ impl<'a> Gen<'a> {
                     let n = self.declare(name)?;
                     out.push_str(&format!("let mut {}: i64 = {};\n", n, v));
                     return Ok(());
+                }
+                if self.floats.contains(name) {
+                    let v = self.flt(&value.node)?;
+                    let n = self.declare(name)?;
+                    out.push_str(&format!("let mut {}: f64 = {};\n", n, v));
+                    return Ok(());
+                }
+                if self.lent_lets.contains(name) && self.lambda_base.is_empty() {
+                    let r = self.rf(&value.node)?;
+                    if let Some(found) = r.strip_prefix("&*") {
+                        let n = self.declare(name)?;
+                        out.push_str(&format!("let b_{} = {};\nlet {}: &V = &*b_{};\n", name, found, n, name));
+                        return Ok(());
+                    }
                 }
                 let v = self.val(&value.node)?;
                 let n = self.declare(name)?;
@@ -984,6 +1282,7 @@ impl<'a> Gen<'a> {
                 if bound.is_some() { return Err("has a `for` with a declared [loop_bound]".to_string()); }
                 let mut head = String::new();
                 let mut ranged = false;
+                let mut counted = false;
                 if let Expr::FnCall { name: f, args } = &iter.node {
                     if f == "range" && (2..=3).contains(&args.len()) && self.local("range").is_none() && !self.user_call("range", args.len())? {
                         let a = self.val(&args[0].node)?;
@@ -991,6 +1290,11 @@ impl<'a> Gen<'a> {
                         let step = match args.get(2) { Some(s) => Some(self.val(&s.node)?), None => None };
                         head = match step {
                             Some(s) => format!("{{ let ra = {}; let rb = {}; let rs = {}; for mut VAR in range_it(&ra, &rb, Some(&rs)) {{\n", a, b, s),
+                            // two Ints and a counter kept as one: the machine's own loop
+                            None if self.ints.contains(var) && self.int_known(&args[0].node) && self.int_known(&args[1].node) => {
+                                counted = true;
+                                format!("{{ let ra: i64 = as_i(&{}); let rb: i64 = as_i(&{}); for i_VAR in ra..rb {{\nlet mut VAR: i64 = i_VAR;\n", a, b)
+                            }
                             None => format!("{{ let ra = {}; let rb = {}; for mut VAR in range_it(&ra, &rb, None) {{\n", a, b),
                         };
                         ranged = true;
@@ -1002,20 +1306,29 @@ impl<'a> Gen<'a> {
                     if f == "split" && args.len() == 2 && matches!(&args[1].node, Expr::Literal(Literal::String(sep)) if sep.is_empty())
                         && self.local("split").is_none() && !self.variants.contains("split") && !self.user_call("split", 2)? {
                         let text = self.val(&args[0].node)?;
-                        head = format!("{{ let it_ = {}; for mut VAR in chars_it(&it_) {{\n", text);
+                        head = if self.lent.contains(var) && self.lambda_base.is_empty() {
+                            format!("{{ let it_ = {}; let mut ch_ = chars_it(&it_); while let Some(VAR) = ch_.next_ref() {{\n", text)
+                        } else {
+                            format!("{{ let it_ = {}; for mut VAR in chars_it(&it_) {{\n", text)
+                        };
                         ranged = true;
                     }
                 }
                 if !ranged {
                     let it = self.val(&iter.node)?;
-                    head = format!("{{ let it_ = {}; for mut VAR in iter(it_) {{\n", it);
+                    head = if self.lent.contains(var) && self.lambda_base.is_empty() {
+                        format!("{{ let it_ = iter_list({}); for VAR in it_.iter() {{\n", it)
+                    } else {
+                        format!("{{ let it_ = {}; for mut VAR in iter(it_) {{\n", it)
+                    };
                 }
                 self.scopes.push(HashSet::new());
                 self.loop_depth += 1;
                 let r = (|| -> R<()> {
                     let v = self.declare(var)?;
                     out.push_str(&head.replace("VAR", &v));
-                    if self.ints.contains(var) { out.push_str(&format!("let mut {}: i64 = as_i(&{});\n", v, v)); }
+                    if self.ints.contains(var) && !counted { out.push_str(&format!("let mut {}: i64 = as_i(&{});\n", v, v)); }
+                    if self.floats.contains(var) { out.push_str(&format!("let mut {}: f64 = as_f(&{});\n", v, v)); }
                     self.block(body, out)
                 })();
                 self.loop_depth -= 1;
@@ -1108,7 +1421,12 @@ impl<'a> Gen<'a> {
         self.loop_depth = 0;
         self.callees.clear();
         self.entry = entry;
-        self.ints = self.ints_of(h);
+        self.cur = h.signal_name.clone();
+        self.ints.clear();
+        self.floats.clear();
+        let (ints, floats) = self.ints_of(h);
+        self.ints = ints;
+        self.floats = floats;
         let mut params = Vec::new();
         let mut checks = String::new();
         for p in &h.params {
@@ -1145,6 +1463,7 @@ impl<'a> Gen<'a> {
         let mut own = String::new();
         for (name, n) in &params {
             if self.ints.contains(name) { own.push_str(&format!("let mut {}: i64 = as_i({});\n", n, n)); }
+            else if self.floats.contains(name) { own.push_str(&format!("let mut {}: f64 = as_f({});\n", n, n)); }
             else if written.contains(name) { own.push_str(&format!("let mut {}: V = {}.clone();\n", n, n)); }
         }
         let params: Vec<String> = params.iter().map(|(_, n)| format!("{}: &V", n)).collect();
@@ -1206,11 +1525,28 @@ pub fn compile_cell(cell: &CellDef, program: &Program, candidates: &[String]) ->
             }
         }
     }
+    // the declared fields of the struct variants declared once
+    let mut variant_tys: HashMap<String, Vec<(String, Ty)>> = HashMap::new();
+    for c in &program.cells {
+        for s in &c.node.sections {
+            let Section::Variants(vs) = &s.node else { continue };
+            for v in &vs.variants {
+                let VariantFields::Struct(fields) = &v.node.fields else { continue };
+                if declared.get(v.node.name.as_str()) != Some(&1) { continue; }
+                variant_tys.insert(v.node.name.clone(), fields.iter().map(|(n, t)| (n.clone(), match &t.node {
+                    TypeExpr::Simple(t) => match t.as_str() { "Int" => Ty::Int, "String" => Ty::Str, "Bool" => Ty::Bool, "Float" => Ty::Float, _ => Ty::Any },
+                    _ => Ty::Any,
+                })).collect());
+            }
+        }
+    }
+    let typer = Typer::run(&handlers, variant_tys, candidates);
     let mut g = Gen {
         handlers, face, variants, all_arities,
-        consts: Vec::new(), const_ix: HashMap::new(), const_lists: Vec::new(), const_list_ix: HashMap::new(), plain_variants,
+        consts: Vec::new(), const_ix: HashMap::new(), const_lists: Vec::new(), const_list_ix: HashMap::new(), const_texts: Vec::new(), heads: Vec::new(), shapes: Vec::new(), ics: 0, plain_variants,
         scopes: Vec::new(), lambda_base: Vec::new(),
         loop_depth: 0, lambda_loop_base: Vec::new(), callees: Vec::new(), labels: 0, entry: false, written: Default::default(), ints: HashSet::new(),
+        floats: HashSet::new(), lent: HashSet::new(), lent_lets: HashSet::new(), typer: std::cell::RefCell::new(typer), cur: String::new(), typed: false,
     };
     // every handler reached, compiled once
     let mut done: HashMap<String, R<(String, Vec<String>)>> = HashMap::new();
@@ -1256,15 +1592,33 @@ pub fn compile_cell(cell: &CellDef, program: &Program, candidates: &[String]) ->
     if entries.is_empty() { return DynOutcome { unit: None, refused }; }
     keep.sort();
     let mut source = String::from(RUNTIME);
-    source.push_str("\nfn make_cx() -> Cx {\n    let k: Vec<V> = vec![\n");
-    for c in &g.consts { source.push_str(&format!("        vs({:?}.to_string()),\n", c)); }
-    source.push_str("    ];\n    let l: Vec<V> = vec![\n");
-    for (parts, _) in &g.const_lists { source.push_str(&format!("        V::L(Rc::new(vec![{}])),\n", parts.join(", "))); }
-    source.push_str("    ];\n    let sets: Vec<Option<Members>> = vec![\n");
-    for (i, (_, strings)) in g.const_lists.iter().enumerate() {
-        source.push_str(&if *strings { format!("        match &l[{}] {{ V::L(xs) => members_of(xs), _ => None }},\n", i) } else { "        None,\n".to_string() });
+    // The constants as data, read by a loop: written out one statement
+    // each they made one function of a quarter of the crate's code, run
+    // once and optimized for minutes.
+    source.push_str("\nstatic K_TEXTS: &[&str] = &[\n");
+    for c in &g.consts { source.push_str(&format!("    {:?},\n", c)); }
+    source.push_str("];\nstatic L_SETS: &[bool] = &[");
+    for (_, strings) in &g.const_lists { source.push_str(if *strings { "true, " } else { "false, " }); }
+    source.push_str("];\n\n#[inline(never)]\nfn make_cx() -> Cx {\n    let k: Vec<V> = K_TEXTS.iter().map(|t| vs(t.to_string())).collect();\n    note_consts(&k);\n    let l: Vec<V> = vec![\n");
+    for (parts, _) in &g.const_lists {
+        // a list of constants of the table: their places, nothing else
+        let places: Option<Vec<&str>> = parts.iter().map(|p| p.strip_prefix("k[").and_then(|r| r.strip_suffix("].clone()")).filter(|n| n.bytes().all(|b| b.is_ascii_digit()))).collect();
+        match places {
+            Some(ix) if !ix.is_empty() => source.push_str(&format!("        k_list(&k, &[{}]),\n", ix.join(", "))),
+            _ => source.push_str(&format!("        V::L(Rc::new(vec![{}])),\n", parts.join(", "))),
+        }
     }
-    source.push_str("    ];\n    Cx { depth: Cell::new(0), k, l, sets }\n}\n\n");
+    source.push_str("    ];\n    let sets: Vec<Option<Members>> = l.iter().zip(L_SETS.iter()).map(|(x, strings)| match x { V::L(xs) if *strings => members_of(xs), _ => None }).collect();\n    let heads: Vec<Rc<Head>> = vec![\n");
+    for (ty, variant, names) in &g.heads {
+        let names: Vec<String> = names.iter().map(|n| format!("{:?}", n)).collect();
+        source.push_str(&format!("        head_of({:?}, {:?}, &[{}]),\n", ty, variant, names.join(", ")));
+    }
+    source.push_str("    ];\n    let shapes: Vec<Rc<Keys>> = vec![\n");
+    for ks in &g.shapes {
+        let ks: Vec<String> = ks.iter().map(|i| i.to_string()).collect();
+        source.push_str(&format!("        k_shape(&k, &[{}]),\n", ks.join(", ")));
+    }
+    source.push_str(&format!("    ];\n    Cx {{ depth: Cell::new(0), k, l, sets, heads, shapes, ic: (0..{}).map(|_| Cell::new(0)).collect() }}\n}}\n\n", g.ics));
     for name in &keep {
         if let Some(Ok((src, _))) = done.get(name) { source.push_str(src); }
     }

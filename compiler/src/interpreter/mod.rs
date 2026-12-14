@@ -12,6 +12,32 @@ mod external_call;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// A cell and a handler, as the key of a table keyed by `(String, String)`:
+/// asked with two `&str`, without building the two Strings.
+pub(crate) trait NamePair {
+    fn cell(&self) -> &str;
+    fn handler(&self) -> &str;
+}
+impl NamePair for (String, String) {
+    fn cell(&self) -> &str { &self.0 }
+    fn handler(&self) -> &str { &self.1 }
+}
+impl NamePair for (&str, &str) {
+    fn cell(&self) -> &str { self.0 }
+    fn handler(&self) -> &str { self.1 }
+}
+impl<'a> std::borrow::Borrow<dyn NamePair + 'a> for (String, String) {
+    fn borrow(&self) -> &(dyn NamePair + 'a) { self }
+}
+impl std::hash::Hash for dyn NamePair + '_ {
+    // (as the pair of Strings hashes: one text, then the other)
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.cell().hash(state); self.handler().hash(state); }
+}
+impl PartialEq for dyn NamePair + '_ {
+    fn eq(&self, other: &Self) -> bool { self.cell() == other.cell() && self.handler() == other.handler() }
+}
+impl Eq for dyn NamePair + '_ {}
 use rustc_hash::FxHashMap;
 use indexmap::IndexMap;
 
@@ -671,6 +697,41 @@ type HandlerValue = (Arc<Vec<Param>>, Arc<Vec<Spanned<Statement>>>);
 
 /// Check whether a slice of statements contains any `let` bindings (used to
 /// decide whether we need full scoping overhead in exec_body_scoped).
+/// Whether a `break` or a `continue` is written anywhere in `body`: a
+/// loop without one gives the value of its last turn, and of no other.
+fn stmts_may_skip(body: &[Spanned<Statement>]) -> bool {
+    fn ex(e: &Expr) -> bool {
+        match e {
+            Expr::Literal(_) | Expr::Ident(_) => false,
+            Expr::FieldAccess { target, .. } => ex(&target.node),
+            Expr::Index { target, index } => ex(&target.node) || ex(&index.node),
+            Expr::MethodCall { target, args, .. } => ex(&target.node) || args.iter().any(|a| ex(&a.node)),
+            Expr::FnCall { args, .. } => args.iter().any(|a| ex(&a.node)),
+            Expr::BinaryOp { left, right, .. } | Expr::CmpOp { left, right, .. } | Expr::Pipe { left, right } => ex(&left.node) || ex(&right.node),
+            Expr::Not(i) | Expr::Try(i) | Expr::TryPropagate(i) => ex(&i.node),
+            Expr::Record { fields, .. } => fields.iter().any(|(_, v)| ex(&v.node)),
+            Expr::Match { subject, arms } => ex(&subject.node) || arms.iter().any(|arm|
+                arm.guard.as_ref().is_some_and(|g| ex(&g.node)) || stmts_may_skip(&arm.body) || ex(&arm.result.node)),
+            Expr::Lambda { body, .. } => ex(&body.node),
+            Expr::LambdaBlock { stmts, result, .. } => stmts_may_skip(stmts) || ex(&result.node),
+            Expr::ListLiteral(items) => items.iter().any(|i| ex(&i.node)),
+            Expr::IfExpr { condition, then_body, then_result, else_body, else_result } =>
+                ex(&condition.node) || stmts_may_skip(then_body) || ex(&then_result.node) || stmts_may_skip(else_body) || ex(&else_result.node),
+        }
+    }
+    body.iter().any(|st| match &st.node {
+        Statement::Break | Statement::Continue => true,
+        Statement::Let { value, .. } | Statement::Assign { value, .. } => ex(&value.node),
+        Statement::Return { value } | Statement::Ensure { condition: value } | Statement::ExprStmt { expr: value } => ex(&value.node),
+        Statement::If { condition, then_body, else_body } => ex(&condition.node) || stmts_may_skip(then_body) || stmts_may_skip(else_body),
+        Statement::For { iter, body, .. } => ex(&iter.node) || stmts_may_skip(body),
+        Statement::While { condition, body, .. } => ex(&condition.node) || stmts_may_skip(body),
+        Statement::Emit { args, .. } | Statement::MethodCall { args, .. } => args.iter().any(|a| ex(&a.node)),
+        Statement::Require { .. } => false,
+        Statement::IndexSet { index, value, .. } => ex(&index.node) || ex(&value.node),
+    })
+}
+
 fn body_has_let(body: &[Spanned<Statement>]) -> bool {
     body.iter().any(|s| matches!(s.node, Statement::Let { .. }))
 }
@@ -2224,9 +2285,10 @@ impl Interpreter {
     ) -> Result<Value, RuntimeError> {
         // a scripted answer from a test cell replaces the body (one per call):
         // `mock Cell.h` for this cell's h first, then a bare `mock h`
-        let qualified = format!("{}.{}", cell_name, signal_name);
-        let stub_key = if self.handler_stubs.get(&qualified).map_or(false, |q| !q.is_empty()) { qualified } else { signal_name.to_string() };
-        {
+        // (no mock declared at all: nothing to look up, on every call)
+        if !self.handler_stubs.is_empty() {
+            let qualified = format!("{}.{}", cell_name, signal_name);
+            let stub_key = if self.handler_stubs.get(&qualified).map_or(false, |q| !q.is_empty()) { qualified } else { signal_name.to_string() };
             if let Some(answer) = self.take_mock(&stub_key, &args) {
                 let answer = answer?;
                 return match answer {
@@ -2246,20 +2308,33 @@ impl Interpreter {
             }
         }
         // Check for [native] FFI handler first — fast path
-        let native_key = (cell_name.to_string(), signal_name.to_string());
+        // (the two names as they are: a key of two new Strings at every call
+        // of every handler cost two allocations and four lookups)
+        let native_key: &dyn NamePair = &(cell_name, signal_name);
+        let (is_native, dynamic) = if self.native_handlers.is_empty() { (false, None) } else {
+            match self.native_handlers.get(native_key) { Some(n) => (true, n.dynamic.clone()), None => (false, None) }
+        };
         // the declared parameter types, as for an interpreted handler: the
         // FFI reinterpreted the bits (sq(2.5) squared 2.5's bit pattern)
-        let args = if self.native_handlers.get(&native_key).is_some_and(|n| n.dynamic.is_none()) {
-            let params: Option<Vec<Param>> = self.cells.get(cell_name).and_then(|c| c.sections.iter().find_map(|s| match &s.node {
-                Section::OnSignal(on) if on.signal_name == signal_name => Some(on.params.clone()),
+        let args = if is_native && dynamic.is_none() {
+            // (read where they are declared: copying the parameters at
+            // every call cost more than a short native handler)
+            let declared = |me: &Self| me.cells.get(cell_name).and_then(|c| c.sections.iter().find_map(|s| match &s.node {
+                Section::OnSignal(on) if on.signal_name == signal_name => Some(&on.params),
+                _ => None,
+            })).map(|ps| ps.len());
+            if let Some(n) = declared(self) {
+                if args.len() != n {
+                    self.point_at_handler(cell_name, signal_name);
+                    return Err(RuntimeError::TypeError(format!("{}() expected {} arguments, got {}", signal_name, n, args.len())));
+                }
+            }
+            let params: Option<&Vec<Param>> = self.cells.get(cell_name).and_then(|c| c.sections.iter().find_map(|s| match &s.node {
+                Section::OnSignal(on) if on.signal_name == signal_name => Some(&on.params),
                 _ => None,
             }));
             match params {
                 Some(params) => {
-                    if args.len() != params.len() {
-                        self.point_at_handler(cell_name, signal_name);
-                        return Err(RuntimeError::TypeError(format!("{}() expected {} arguments, got {}", signal_name, params.len(), args.len())));
-                    }
                     let mut checked = Vec::with_capacity(args.len());
                     for (p, a) in params.iter().zip(args.into_iter()) {
                         match self.check_param(p, a) {
@@ -2279,7 +2354,7 @@ impl Interpreter {
         // compiled to WebAssembly (the browser): it answers, or it stops and
         // the handler runs interpreted below, from the same arguments
         if !self.jit_handlers.is_empty() && self.handler_stubs.values().all(|q| q.is_empty()) {
-            if let Some(compiled) = self.jit_handlers.get(&native_key) {
+            if let Some(compiled) = self.jit_handlers.get(native_key) {
                 if let Some(val) = jit::call(compiled, &args, self.max_depth as i64 - self.current_depth as i64) {
                     return self.check_face_return(cell_name, signal_name, val);
                 }
@@ -2288,7 +2363,6 @@ impl Interpreter {
         // the dynamic mode (lists, maps, strings): it answers with the
         // interpreter's own result, or it does not answer and the handler
         // — which is pure — is interpreted below, from the same arguments
-        let dynamic = self.native_handlers.get(&native_key).and_then(|n| n.dynamic.clone());
         if let Some(entry) = &dynamic {
             if self.handler_stubs.values().all(|q| q.is_empty()) && self.fuel.is_none() && !effect_trace::on()
                 && self.current_depth + 200 < self.max_depth
@@ -2308,8 +2382,8 @@ impl Interpreter {
                 if std::env::var_os("SOMA_NATIVE_CHECK").is_some() { eprintln!("[native check] {}.{}: left to the interpreter", cell_name, signal_name); }
             }
         }
-        if dynamic.is_none() && self.native_handlers.contains_key(&native_key) && self.handler_stubs.values().all(|q| q.is_empty()) {
-            let native = self.native_handlers.get(&native_key).unwrap();
+        if dynamic.is_none() && is_native && self.handler_stubs.values().all(|q| q.is_empty()) {
+            let native = self.native_handlers.get(native_key).unwrap();
             match native_ffi::call_native(native, &args) {
                 Ok(val) => {
                     let val = self.check_face_return(cell_name, signal_name, val)?;
@@ -2950,7 +3024,13 @@ impl Interpreter {
                 over(items.len() as u128)?;
 
                 let mut last = Value::Unit;
+                // a list the last turn gave (`xs.push(x)` ending an arm) is
+                // let go before the next one: held here, the next push
+                // copied the whole list. Kept where a `break` or a
+                // `continue` could make it the value of the loop.
+                let mut skips: Option<bool> = None;
                 for item in items {
+                    if matches!(last, Value::List(_) | Value::Map(_)) && !*skips.get_or_insert_with(|| stmts_may_skip(body)) { last = Value::Unit; }
                     env.insert(var.clone(), item);
                     match self.exec_body_scoped(body, env, cell_name, signal_name) {
                         Ok(val) => last = val,

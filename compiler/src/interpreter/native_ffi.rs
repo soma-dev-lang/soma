@@ -45,6 +45,18 @@ pub struct LoadedNative {
     /// codegen/native_dyn.rs): this entry is the one to call, `sig` and
     /// `fn_ptr` are unused.
     pub dynamic: Option<super::native_dyn_ffi::LoadedDyn>,
+    /// The two questions asked of the library after every call (was an
+    /// Int / Int inexact, is an error parked), found once when it is
+    /// loaded: looking a symbol up by name at each call cost a
+    /// microsecond, most of a short handler's call.
+    pub div_inexact_take: Option<unsafe extern "C" fn() -> i64>,
+    pub error_len: Option<unsafe extern "C" fn() -> i64>,
+    /// …and the ones every call through the shared buffer asks for.
+    pub clear_args: Option<unsafe extern "C" fn()>,
+    pub push_i64: Option<unsafe extern "C" fn(i64)>,
+    pub push_bigint: Option<unsafe extern "C" fn(*const u8, i64)>,
+    pub push_string: Option<unsafe extern "C" fn(*const u8, i64)>,
+    pub result_clear: Option<unsafe extern "C" fn()>,
 }
 
 // Safety: we control the lifecycle — library stays alive, function is extern "C"
@@ -225,11 +237,25 @@ pub fn compile_and_load_natives_with_config(
                     .map_err(|e| format!("failed to reload native library: {}", e))?
             };
 
+            let (div_inexact_take, error_len) = unsafe {(
+                lib_copy.get::<unsafe extern "C" fn() -> i64>(b"_soma_div_inexact_take").ok().map(|f| *f),
+                lib_copy.get::<unsafe extern "C" fn() -> i64>(b"_soma_error_len").ok().map(|f| *f),
+            )};
+            let (clear_args, push_i64, push_bigint, push_string, result_clear) = unsafe {(
+                lib_copy.get::<unsafe extern "C" fn()>(b"_soma_clear_args").ok().map(|f| *f),
+                lib_copy.get::<unsafe extern "C" fn(i64)>(b"_soma_push_i64").ok().map(|f| *f),
+                lib_copy.get::<unsafe extern "C" fn(*const u8, i64)>(b"_soma_push_bigint").ok().map(|f| *f),
+                lib_copy.get::<unsafe extern "C" fn(*const u8, i64)>(b"_soma_push_string").ok().map(|f| *f),
+                lib_copy.get::<unsafe extern "C" fn()>(b"_soma_result_clear").ok().map(|f| *f),
+            )};
             result.insert(key, LoadedNative {
                 lib: Some(std::sync::Arc::new(lib_copy)),
                 sig,
                 fn_ptr,
                 dynamic: None,
+                div_inexact_take,
+                error_len,
+                clear_args, push_i64, push_bigint, push_string, result_clear,
             });
         }
     }
@@ -241,6 +267,9 @@ pub fn compile_and_load_natives_with_config(
             sig: NativeSig { fn_name: String::new(), handler: key.1.clone(), param_types: Vec::new(), return_type: NativeType::Int, uses_shared_args: false, int_rational_return: false },
             fn_ptr: std::ptr::null(),
             dynamic: Some(entry),
+            div_inexact_take: None,
+            error_len: None,
+            clear_args: None, push_i64: None, push_bigint: None, push_string: None, result_clear: None,
         });
     }
 
@@ -335,9 +364,17 @@ pub(crate) fn build_dylib(
         // codegen for ops where the classifier proved safety
         // (handled in native.rs, not here), and (d) the various
         // codegen peepholes / Buf primitive / auto-memo etc.
+        // A cell compiled in the dynamic mode is one large file (the
+        // runtime and every handler reached): as one unit of code
+        // generation it took minutes to build, one core at work. Split, it
+        // builds on all of them; thin LTO still inlines across the units.
+        let units = match std::env::var("SOMA_NATIVE_UNITS").ok().and_then(|u| u.parse::<u32>().ok()) {
+            Some(u) if u >= 1 => u,
+            _ => if rust_source.contains("fn make_cx()") { 16 } else { 1 },
+        };
         let cargo_toml = format!(
-            "[package]\nname = \"soma_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n{}\n[profile.release]\nopt-level = 3\noverflow-checks = true\npanic = \"unwind\"\nlto = \"thin\"\ncodegen-units = 1\n",
-            deps
+            "[package]\nname = \"soma_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n{}\n[profile.release]\nopt-level = 3\noverflow-checks = true\npanic = \"unwind\"\nlto = \"thin\"\ncodegen-units = {}\n",
+            deps, units
         );
         // Per-cell .cargo/config.toml: use target-cpu=native so
         // LLVM can emit SIMD/AVX2/NEON for the host machine.
@@ -432,12 +469,9 @@ pub fn call_native(native: &LoadedNative, args: &[super::Value]) -> Result<super
 
 /// Read-and-clear the dylib's "an Int / Int was inexact" flag.
 fn take_div_inexact(native: &LoadedNative) -> bool {
-    let Some(lib) = native.lib.as_ref() else { return true };
-    unsafe {
-        match lib.get::<unsafe extern "C" fn() -> i64>(b"_soma_div_inexact_take") {
-            Ok(f) => f() != 0,
-            Err(_) => true, // unknown → keep the Float
-        }
+    match native.div_inexact_take {
+        Some(f) => unsafe { f() != 0 },
+        None => true, // unknown → keep the Float
     }
 }
 
@@ -446,7 +480,7 @@ fn take_div_inexact(native: &LoadedNative) -> bool {
 fn take_native_error(native: &LoadedNative) -> Option<String> {
     let lib = native.lib.as_ref()?;
     unsafe {
-        let len_fn: libloading::Symbol<unsafe extern "C" fn() -> i64> = lib.get(b"_soma_error_len").ok()?;
+        let len_fn = native.error_len?;
         let len = len_fn() as usize;
         if len == 0 {
             return None;
@@ -546,20 +580,13 @@ fn call_native_shared(native: &LoadedNative, args: &[super::Value]) -> Result<su
 
     unsafe {
         // 1. Clear args
-        let clear_fn: libloading::Symbol<unsafe extern "C" fn()> =
-            lib.get(b"_soma_clear_args")
-                .map_err(|e| format!("[native] missing _soma_clear_args: {}", e))?;
+        let clear_fn = native.clear_args.ok_or_else(|| "[native] missing _soma_clear_args".to_string())?;
         clear_fn();
 
         // 2. Push each arg into the appropriate buffer
-        let push_i64_fn: libloading::Symbol<unsafe extern "C" fn(i64)> =
-            lib.get(b"_soma_push_i64")
-                .map_err(|e| format!("[native] missing _soma_push_i64: {}", e))?;
-        let push_bigint_fn: libloading::Symbol<unsafe extern "C" fn(*const u8, i64)> =
-            lib.get(b"_soma_push_bigint")
-                .map_err(|e| format!("[native] missing _soma_push_bigint: {}", e))?;
-        let push_string_fn: Option<libloading::Symbol<unsafe extern "C" fn(*const u8, i64)>> =
-            lib.get(b"_soma_push_string").ok();
+        let push_i64_fn = native.push_i64.ok_or_else(|| "[native] missing _soma_push_i64".to_string())?;
+        let push_bigint_fn = native.push_bigint.ok_or_else(|| "[native] missing _soma_push_bigint".to_string())?;
+        let push_string_fn = native.push_string;
 
         for (i, arg) in args.iter().enumerate() {
             match arg {
@@ -589,7 +616,7 @@ fn call_native_shared(native: &LoadedNative, args: &[super::Value]) -> Result<su
 
         // 3. Call the zero-arg handler (result buffer cleared first: a
         // stale big result must never be read back)
-        if let Ok(clear) = lib.get::<unsafe extern "C" fn()>(b"_soma_result_clear") {
+        if let Some(clear) = native.result_clear {
             clear();
         }
         let handler_fn: extern "C" fn() -> i64 = std::mem::transmute(native.fn_ptr);
